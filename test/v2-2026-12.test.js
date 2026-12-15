@@ -23,6 +23,7 @@ const BASE = 'https://api.ideogram.ai';
 const SYNC = { generation_id: 'g', seed: 1, data: [] };
 const ACK = { generation_id: 'gen_ack' };
 const QUOTE = { object: 'price_quote', billing_identifier: 'x', quantity: 1, usd_micros: 1, credit_millis: 1, qualifier: 'exact' };
+const WAV = Buffer.from('RIFF\x24\x00\x00\x00WAVEfmt ', 'binary');
 const ASSET = { asset_type: 'RESPONSE', asset_id: 'abc' };
 
 let api;
@@ -317,8 +318,50 @@ describe('video', () => {
   });
 });
 
+describe('video field mapping', () => {
+  it('kling3ImageToVideo sends end_image as a file and its scalar options', async () => {
+    fetchMock.mockReturnValue(ok(ACK));
+    await api.kling3ImageToVideo({ prompt: 'p', image: PNG, endImage: PNG, negativePrompt: 'blur', shotType: 'intelligent', cfgScale: 0.3, generateAudio: true });
+    const cfg = sentConfig();
+    expect(fileParts(cfg, 'image')).toHaveLength(1);
+    expect(fileParts(cfg, 'end_image')).toHaveLength(1);
+    expect(formFields(cfg, 'negative_prompt')).toEqual(['blur']);
+    expect(formFields(cfg, 'shot_type')).toEqual(['intelligent']);
+    expect(formFields(cfg, 'cfg_scale')).toEqual(['0.3']);
+    expect(formFields(cfg, 'generate_audio')).toEqual(['true']);
+  });
+
+  it('seedance2TextToVideo sends exactly its JSON body', async () => {
+    fetchMock.mockReturnValue(ok(ACK));
+    await api.seedance2TextToVideo({ prompt: 'fox', aspectRatio: '16:9', resolution: '720p', duration: 8, generateAudio: false });
+    expect(sentConfig().data).toEqual({ prompt: 'fox', aspect_ratio: '16:9', resolution: '720p', duration: 8, generate_audio: false });
+  });
+
+  it('seedance2ReferenceToVideo sends reference_audios as file parts', async () => {
+    fetchMock.mockReturnValue(ok(ACK));
+    await api.seedance2ReferenceToVideo({ prompt: '@Image1', referenceImages: [PNG], referenceAudios: [WAV, WAV] });
+    const cfg = sentConfig();
+    expect(fileParts(cfg, 'reference_images')).toHaveLength(1);
+    expect(fileParts(cfg, 'reference_audios')).toHaveLength(2);
+  });
+});
+
 describe('request ceilings for the new endpoints', () => {
-  it('each sends maxBodyBytes large enough for its documented files', async () => {
+  const MB = 1024 * 1024;
+  it.each([
+    ['edit', () => api.edit({ prompt: 'p', image: PNG, mask: PNG }), SYNC, 12 * 25 * MB],
+    ['remixV46', () => api.remixV46({ prompt: 'p', image: PNG }), SYNC, 5 * 50 * MB],
+    ['describeV4', () => api.describeV4({ image: PNG }), { json_prompt: {} }, 10 * MB],
+    ['removeObject', () => api.removeObject({ image: PNG, mask: PNG }), ACK, 2 * 50 * MB],
+  ])('%s sends maxBodyBytes of at least its documented files', async (_name, call, response, floor) => {
+    const requests = spyRequests(api);
+    fetchMock.mockReturnValue(ok(response));
+    await call();
+    expect(requests).toHaveBeenCalledTimes(1);
+    expect(requests.mock.calls[0][0].maxBodyBytes).toBeGreaterThanOrEqual(floor);
+  });
+
+  it('kling4 sends maxBodyBytes large enough for its documented files', async () => {
     const requests = spyRequests(api);
     fetchMock.mockReturnValue(ok(ACK));
     await api.kling4({ prompt: 'p' });
@@ -400,6 +443,25 @@ describe('validateV2Params for the 3.0 operations', () => {
     bad('generate-svg-gpt-image-2-6-sunburst', { prompt: 'p', aspectRatio: '4:1' }, /3:1/);
     ok3('generate-svg-gpt-image-2-6-sunburst', { prompt: 'p', aspectRatio: '3:1' });
     bad('reframe-nano-banana-2', { hasImage: true, aspectRatio: '16x9' }, /aspect ratio/);
+  });
+
+  it('boundaries: exactly at the limit passes, one beyond fails', () => {
+    ok3('kling-4', { prompt: 'p', duration: 3 });
+    bad('kling-4', { prompt: 'p', duration: 2 }, /duration/);
+    ok3('kling-4', { prompt: 'p', duration: 30 });
+    ok3('kling-3-text-to-video', { prompt: 'p', duration: 3 });
+    bad('kling-3-text-to-video', { prompt: 'p', duration: 2 }, /duration/);
+    ok3('kling-3-text-to-video', { prompt: 'p', duration: 15 });
+    ok3('vectorize', { hasImage: true, colorVariety: 8 });
+    bad('vectorize', { hasImage: true, colorVariety: 9 }, /colorVariety/);
+    ok3('vectorize', { hasImage: true, colorVariety: 1 });
+    bad('vectorize', { hasImage: true, colorVariety: 0.5 }, /colorVariety/);
+    ok3('remix-v46', { prompt: 'p', hasImage: true, imageWeight: 100 });
+    bad('remix-v46', { prompt: 'p', hasImage: true, imageWeight: 101 }, /imageWeight/);
+    ok3('remix-v46', { prompt: 'p', hasImage: true, imageWeight: 1 });
+    ok3('kling-4', { prompt: 'x'.repeat(11000) });
+    ok3('replace-background-gpt-image-2', { prompt: 'x'.repeat(4000), hasImage: true });
+    ok3('upscale-topaz-bloom-2', { hasImage: true, prompt: 'x'.repeat(1024) });
   });
 
   it('video ranges', () => {

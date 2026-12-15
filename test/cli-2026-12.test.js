@@ -14,7 +14,7 @@ vi.mock('dns/promises', () => ({
   lookup: vi.fn(async () => ({ address: '8.8.8.8', family: 4 })),
 }));
 
-import { fetchMock, resetHttp, fakeResponse, formFields } from './helpers/http.js';
+import { fetchMock, resetHttp, fakeResponse, formFields, formNames } from './helpers/http.js';
 import { createProgram } from '../src/program.js';
 
 const KEY = 'test-key-1234567890';
@@ -91,6 +91,31 @@ afterEach(() => {
   spies.forEach((s) => s.mockRestore());
 });
 
+/** The exact multipart field names each command sends for the options in its row above. */
+const FORM_NAMES = {
+  'remix-v46': ['prompt', 'image', 'image_weight', 'size'],
+  'remix-v45': ['prompt', 'image', 'quality'],
+  'remix-v4': ['prompt', 'image', 'rendering_speed'],
+  'remix-auto': ['prompt', 'image', 'style_preset'],
+  'remove-background': ['image'],
+  'remove-object': ['image', 'mask', 'seed'],
+  'replace-background-v45': ['image', 'background_reference', 'num_images', 'webhook_url'],
+  'replace-background-gpt-image-2': ['image', 'prompt', 'quality'],
+  'reframe-nano-banana-2': ['image', 'aspect_ratio'],
+  'upscale-nano-banana-pro': ['image', 'resolution_tier'],
+  'upscale-topaz-bloom-2': ['image', 'creativity', 'color_preservation'],
+  'upscale-topaz-redefine': ['image', 'autoprompt', 'sharpen'],
+  'upscale-topaz-standard-2': ['image', 'strength'],
+  'upscale-topaz-text-refine': ['image'],
+  'upscale-topaz-wonder-3-5': ['image', 'enhancement_strength'],
+  'upscale-topaz-wonder-4': ['image', 'upscale_factor'],
+  'vectorize': ['image', 'mode', 'shape_density', 'use_gradient'],
+  'kling-4': ['prompt', 'frames', 'aspect_ratio', 'duration'],
+  'kling-3-image-to-video': ['prompt', 'image', 'end_image', 'negative_prompt', 'shot_type', 'cfg_scale'],
+  'seedance-2-image-to-video': ['prompt', 'image', 'aspect_ratio', 'generate_audio'],
+  'seedance-2-reference-to-video': ['prompt', 'reference_images'],
+};
+
 describe('every new command prices with --dry-run at its endpoint', () => {
   const I = () => img;
   it.each([
@@ -100,8 +125,8 @@ describe('every new command prices with --dry-run at its endpoint', () => {
     [['remix-auto', '-p', 'p', '-i', I, '--style-preset', 'bauhaus'], '/v2/image/remix/auto', { style_preset: ['bauhaus'] }],
     [['remove-background', '-i', I], '/v2/image/remove-background/ideogram-1', {}],
     [['remove-object', '-i', I, '-m', I, '--seed', '3'], '/v2/image/remove-object/ideogram-1', { seed: ['3'] }],
-    [['replace-background-v45', '-i', I, '--background-reference', I, '-n', '2'], '/v2/image/replace-background/ideogram-4-5', { num_images: ['2'] }],
-    [['replace-background-gpt-image-2', '-p', 'beach', '-i', I, '--quality', 'low'], '/v2/image/replace-background/gpt-image-2', { prompt: ['beach'] }],
+    [['replace-background-v45', '-i', I, '--background-reference', I, '-n', '2', '--webhook-url', 'https://example.com/h'], '/v2/image/replace-background/ideogram-4-5', { num_images: ['2'], webhook_url: ['https://example.com/h'] }],
+    [['replace-background-gpt-image-2', '-p', 'beach', '-i', I, '--quality', 'low'], '/v2/image/replace-background/gpt-image-2', { prompt: ['beach'], quality: ['low'] }],
     [['reframe-nano-banana-2', '-i', I, '-a', '16:9'], '/v2/image/reframe/nano-banana-2', { aspect_ratio: ['16:9'] }],
     [['upscale-nano-banana-pro', '-i', I, '--resolution-tier', '4K'], '/v2/image/upscale/nano-banana-pro', { resolution_tier: ['4K'] }],
     [['upscale-topaz-bloom-2', '-i', I, '--creativity', '5', '--no-color-preservation'], '/v2/image/upscale/topaz-bloom-2', { creativity: ['5'], color_preservation: ['false'] }],
@@ -111,9 +136,9 @@ describe('every new command prices with --dry-run at its endpoint', () => {
     [['upscale-topaz-wonder-3-5', '-i', I, '--enhancement-strength', 'low'], '/v2/image/upscale/topaz-wonder-3-5', { enhancement_strength: ['low'] }],
     [['upscale-topaz-wonder-4', '-i', I, '--upscale-factor', 'x4'], '/v2/image/upscale/topaz-wonder-4', { upscale_factor: ['x4'] }],
     [['vectorize', '-i', I, '--mode', 'simple', '--shape-density', '9.5', '--no-gradient'], '/v2/svg/vectorize/ideogram-vector-1', { mode: ['simple'], shape_density: ['9.5'], use_gradient: ['false'] }],
-    [['kling-4', '-p', 'p', '--frames', I, I, '-d', '5'], '/v2/video/generate/kling-4', { duration: ['5'] }],
-    [['kling-3-image-to-video', '-p', 'p', '-i', I, '--cfg-scale', '0.3'], '/v2/video/generate/kling-3-standard-image-to-video', { cfg_scale: ['0.3'] }],
-    [['seedance-2-image-to-video', '-p', 'p', '-i', I, '-a', '1x1'], '/v2/video/generate/seedance-2-image-to-video', { aspect_ratio: ['1x1'] }],
+    [['kling-4', '-p', 'p', '--frames', I, I, '-d', '5', '-a', '1x1'], '/v2/video/generate/kling-4', { duration: ['5'], aspect_ratio: ['1x1'] }],
+    [['kling-3-image-to-video', '-p', 'p', '-i', I, '--cfg-scale', '0.3', '--end-image', I, '--negative-prompt', 'blur', '--shot-type', 'intelligent'], '/v2/video/generate/kling-3-standard-image-to-video', { cfg_scale: ['0.3'], negative_prompt: ['blur'], shot_type: ['intelligent'] }],
+    [['seedance-2-image-to-video', '-p', 'p', '-i', I, '-a', '1x1', '--generate-audio'], '/v2/video/generate/seedance-2-image-to-video', { aspect_ratio: ['1x1'], generate_audio: ['true'] }],
     [['seedance-2-reference-to-video', '-p', '@Image1', '--reference-images', I], '/v2/video/generate/seedance-2-reference-to-video', {}],
   ])('%s', async (argv, path, fields) => {
     const res = await run(...argv.map((a) => (typeof a === 'function' ? a() : a)), '--dry-run');
@@ -121,12 +146,13 @@ describe('every new command prices with --dry-run at its endpoint', () => {
     const c = sent();
     expect(c.url.pathname).toBe(path);
     expect(c.url.search).toBe('?dry_run=true');
+    expect(formNames(c)).toEqual(FORM_NAMES[argv[0]]);
     for (const [name, values] of Object.entries(fields)) expect(formFields(c, name)).toEqual(values);
     expect(out()).toContain('$0.0123');
   });
 
   it.each([
-    [['generate-svg-gpt-image-2-6-flare', '-p', 'fox', '-a', '16:9', '--thinking-level', 'low'], '/v2/svg/generate/gpt-image-2-6-flare', { prompt: 'fox', aspect_ratio: '16:9', thinking_level: 'low' }],
+    [['generate-svg-gpt-image-2-6-flare', '-p', 'fox', '-a', '16:9', '--thinking-level', 'low', '-n', '2'], '/v2/svg/generate/gpt-image-2-6-flare', { prompt: 'fox', aspect_ratio: '16:9', thinking_level: 'low', num_images: 2 }],
     [['generate-svg-gpt-image-2-6-sunburst', '-p', 'fox'], '/v2/svg/generate/gpt-image-2-6-sunburst', { prompt: 'fox' }],
     [['kling-3-text-to-video', '-p', 'fox', '--cfg-scale', '0.4', '-d', '5'], '/v2/video/generate/kling-3-standard-text-to-video', { prompt: 'fox', cfg_scale: 0.4, duration: 5 }],
     [['seedance-2-text-to-video', '-p', 'fox', '-r', '480p'], '/v2/video/generate/seedance-2-text-to-video', { prompt: 'fox', resolution: '480p' }],
@@ -136,6 +162,18 @@ describe('every new command prices with --dry-run at its endpoint', () => {
     const c = sent();
     expect(c.url.pathname).toBe(path);
     expect(c.data).toEqual(body);
+  });
+});
+
+describe('asset-identifier options', () => {
+  it('remix-v46 --reference-asset is one JSON array part; --image-asset (no -i) is the source', async () => {
+    const res = await run('remix-v46', '-p', 'p', '--image-asset', 'RESPONSE:abc', '--reference-asset', 'RESPONSE:abc', '--dry-run');
+    expect([res, err()]).toEqual([{}, '']);
+    const c = sent();
+    expect(c.url.pathname).toBe('/v2/image/remix/ideogram-4-6');
+    expect(formNames(c)).toEqual(['prompt', 'image_asset_identifier', 'reference_image_asset_identifiers']);
+    expect(formFields(c, 'image_asset_identifier')).toEqual([JSON.stringify({ asset_type: 'RESPONSE', asset_id: 'abc' })]);
+    expect(formFields(c, 'reference_image_asset_identifiers')).toEqual([JSON.stringify([{ asset_type: 'RESPONSE', asset_id: 'abc' }])]);
   });
 });
 
