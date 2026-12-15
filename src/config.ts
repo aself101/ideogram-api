@@ -373,8 +373,11 @@ function promptMaxLengthFor(operation: V2OperationKey): number {
   if (operation === 'generate-svg') return L.svg.promptMaxLength;
   if (operation.startsWith('generate-svg-gpt-')) return L.gptSvg.promptMaxLength;
   if (operation.startsWith('minimax-h3-')) return L.minimaxH3.promptMaxLength;
-  if (operation.startsWith('seedance-2-5-')) return L.seedance25.promptMaxLength;
-  if (operation.startsWith('seedance-2-')) return L.seedance2.promptMaxLength;
+  // Match the model exactly: 'seedance-2-' is also a prefix of 'seedance-2-5-', so a prefix test
+  // would depend on line order (consumer-validate run #25).
+  const family = operation.replace(/-(text|image|reference)-to-video$/, '');
+  if (family === 'seedance-2-5') return L.seedance25.promptMaxLength;
+  if (family === 'seedance-2') return L.seedance2.promptMaxLength;
   if (operation === 'kling-4') return L.kling4.promptMaxLength;
   if (operation.startsWith('kling-3-')) return L.kling3.promptMaxLength;
   if (operation === 'replace-background-gpt-image-2') return L.replaceBackground.gptPromptMaxLength;

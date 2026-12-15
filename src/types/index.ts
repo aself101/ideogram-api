@@ -131,8 +131,8 @@ export interface EditParams extends V2RequestOptions {
   /** HTTPS URL Ideogram POSTs the finished result to */
   webhookUrl?: string;
   /**
-   * No longer accepted: the v2 inpaint endpoint does not take a color palette
-   * (a nonsense palette prices the same as none, dry run 2026-12-15). Passing one throws.
+   * No longer accepted: the v2 inpaint endpoint defines no color palette in
+   * Ideogram's spec (2026-12-15). Passing one throws.
    * @deprecated
    */
   colorPalette?: ColorPalette | string;
@@ -821,8 +821,8 @@ export type StyleTypeV2 = OpenString<'auto' | 'general' | 'realistic' | 'design'
 
 /**
  * Fields shared by the remix endpoints. No `seed`: the 4.6, 4.5 and 4.0 remix
- * endpoints have none (the API ignores one: a negative seed priced fine, dry run
- * 2026-12-15); remixAuto adds it back.
+ * endpoints define none in Ideogram's spec (2026-12-15); a dry run also priced a
+ * negative seed, which only shows the price ignores it. remixAuto adds it back.
  */
 interface RemixBaseParams extends Omit<V2CommonParams, 'seed'>, V2DeliveryParams {
   /** How closely the result follows the source (1-100). Omit to let the server choose from the prompt. */
@@ -958,6 +958,7 @@ export interface ReplaceBackgroundGptImage2Params extends V2RequestOptions {
   prompt: string;
   quality?: OpenString<'low' | 'medium' | 'high'>;
   numImages?: number;
+  /** Omitted: your plan's setting. Enterprise generations are always private. */
   private?: boolean;
   webhookUrl?: string;
 }

@@ -78,6 +78,20 @@ ${'='.repeat(80)}
 IDEOGRAM API - USAGE EXAMPLES
 ${'='.repeat(80)}
 
+START HERE (current models; add --dry-run to any v2 command to price it first)
+==============================================================================
+   $ ideogram generate-v46 --prompt "A lighthouse at dawn" --quality low --dry-run
+   $ ideogram edit --prompt "Golden-hour sky" --image ./photo.jpg --mask ./mask.png   # black = repaint
+   $ ideogram remix-v46 --prompt "As a watercolor" --image ./photo.jpg --image-weight 60
+   $ ideogram remove-background --image ./product.jpg
+   $ ideogram upscale-topaz-wonder-4 --image ./old.jpg --upscale-factor x4
+   $ ideogram vectorize --image ./logo.png --mode simple --wait
+   $ ideogram kling-4 --prompt "A red fox in snow" --duration 5 --dry-run
+   $ ideogram describe-v4 --image ./photo.jpg   # billed; no dry run
+
+   Every command: ideogram <command> --help. The numbered examples below
+   start with the Ideogram 3.0 commands on the v1 API.
+
 GENERATE (Text-to-Image)
 ========================
 1. Basic generation
@@ -782,7 +796,7 @@ export function createProgram() {
         {
             name: 'seedance-text-to-video',
             op: 'seedance-2-5-text-to-video',
-            describe: 'Text to video with Seedance 2.5 (4-30s, up to 1080p)',
+            describe: 'Text to video with Seedance 2.5 (4-30s, up to 4k)',
             inputs: 'text',
             family: 'seedance',
         },

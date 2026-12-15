@@ -474,6 +474,15 @@ describe('validateV2Params for the 3.0 operations', () => {
   });
 });
 
+describe('prompt limits by exact model family (seedance-2- is a prefix of seedance-2-5-)', () => {
+  it('Seedance 2.5 keeps its 30,000 limit and Seedance 2.0 its 2,000', () => {
+    expect(() => validateV2Params('seedance-2-5-text-to-video', { prompt: 'x'.repeat(30000) })).not.toThrow();
+    expect(() => validateV2Params('seedance-2-5-reference-to-video', { prompt: 'x'.repeat(30000), referenceImageCount: 1 })).not.toThrow();
+    expect(() => validateV2Params('seedance-2-text-to-video', { prompt: 'x'.repeat(2000) })).not.toThrow();
+    expect(() => validateV2Params('seedance-2-image-to-video', { prompt: 'x'.repeat(2001), hasImage: true })).toThrow(/2000/);
+  });
+});
+
 describe('neighbourhood fixes', () => {
   it("Seedance 2.5 accepts '4k' (added by Ideogram after 2026-11-22)", () => {
     expect(SEEDANCE_25_RESOLUTIONS).toContain('4k');

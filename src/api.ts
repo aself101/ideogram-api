@@ -3,27 +3,45 @@
  *
  * Provides a unified interface for Ideogram image generation API:
  * - Generate (v3): Text-to-image generation
- * - Edit (v3): Image editing with masks
+ * - Edit (Ideogram 3.0 inpaint): Image editing with masks. On the v2 API since
+ *   package 3.0; takes dryRun and async like the other v2 methods.
  * - Remix (v3): Image remixing with prompts
  * - Reframe (v3): Reframe square images to different resolutions
  * - Replace Background (v3): Replace image backgrounds
- * - Upscale: 2x / 4x / 8x (v2 upscaler since 2.0; the v1 endpoint was retired)
+ * - Upscale: 2x / 4x / 8x (v2 upscaler since package 2.0; the v1 endpoint was retired)
  * - Describe: Get descriptions of images
  *
  * v2 image endpoints (Ideogram 4.0 / 4.5 / 4.6 / automatic model selection):
  * - generateV4, generateV4Transparent, generateV4Custom (JSON bodies)
  * - generateV45, generateV46, generateAuto, preciseEditV45, preciseEditV46 (multipart)
- * v2 always-asynchronous endpoints (respond with a generation_id to poll):
- * - generateSvg (Ideogram Vector 1)
- * - minimaxH3TextToVideo / ImageToVideo / ReferenceToVideo
- * - seedance25TextToVideo / ImageToVideo / ReferenceToVideo
- * - getGeneration / waitForGeneration retrieve every async result
- * Every v2 method accepts `dryRun: true`, which asks Ideogram to price the
- * request instead of running it and resolves to a PriceQuote. The library checks
- * that a price quote came back; if the API ran the request instead, it throws
- * EDRYRUNIGNORED (possiblyBilled true) with the result on `error.result`.
+ * Added in package 3.0: remixV46 / V45 / V4 / Auto, describeV4, removeBackground,
+ * removeObject, replaceBackgroundV45 / GptImage2, reframeNanoBanana2, the model
+ * upscalers (upscaleNanoBananaPro, upscaleTopaz*), vectorize, the GPT Image 2.6
+ * SVG methods, Kling and Seedance 2.0 video.
  *
- * The v3 operations and the v2 image default (`async` unset) are synchronous.
+ * v2 always-asynchronous methods (resolve to a generation_id, a V2Acknowledgement,
+ * to poll):
+ * - generateSvg, vectorize, generateSvgGptImage26Flare / Sunburst (SVG)
+ * - removeObject, replaceBackgroundV45, replaceBackgroundGptImage2,
+ *   reframeNanoBanana2 (the last also reports seed, width and height)
+ * - minimaxH3, seedance25, seedance2, kling4 and kling3 video methods
+ * getGeneration / waitForGeneration retrieve every async result.
+ *
+ * The other v2 methods are synchronous by default: they resolve to a response
+ * with `data`. With `async: true` they resolve to the same response type without
+ * `data` (generation_id, and where the type has them seed, width and height), to
+ * poll with waitForGeneration. This covers edit, upscale and the model upscalers,
+ * removeBackground, the remixes and every v2 image-generation method above.
+ *
+ * Every v2 method except describeV4 accepts `dryRun: true`, which asks Ideogram
+ * to price the request instead of running it and resolves to a PriceQuote. The
+ * library checks that a price quote came back; if the API ran the request
+ * instead, it throws EDRYRUNIGNORED (possiblyBilled true) with the result on
+ * `error.result`. describeV4 has no dry run: the endpoint ignores `dry_run` and
+ * bills, so passing `dryRun: true` throws before anything is sent.
+ *
+ * The v3 methods generate, remix, reframe, replaceBackground and describe are
+ * synchronous and take no dryRun or async.
  */
 
 import winston from 'winston';
@@ -767,8 +785,10 @@ export class IdeogramAPI {
    * colorPalette and renderingSpeed 'FLASH' have no v2 equivalent and throw.
    *
    * @param params - Edit parameters; `dryRun: true` returns a PriceQuote
-   * @returns The edited images (sync), an acknowledgement to poll (`async`), or a PriceQuote
-   * @throws Error if image or mask is missing, or a 2.x-only value is passed
+   * @returns With `dryRun: true`, a PriceQuote; otherwise an EditResponse: `data` holds the edited images
+   *   when synchronous; with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image or mask is missing, or a 2.x-only value (colorPalette, renderingSpeed 'FLASH') is passed
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
    *
    * @example
    * const response = await api.edit({
@@ -968,8 +988,10 @@ export class IdeogramAPI {
    * throws, since the API would otherwise ignore it without a word.
    *
    * @param params - Image and options; `dryRun: true` returns a PriceQuote
-   * @returns The upscaled image (sync), an acknowledgement to poll (`async`), or a PriceQuote
-   * @throws Error if a 1.x-only field is passed or the image is missing
+   * @returns With `dryRun: true`, a PriceQuote; otherwise an UpscaleResponse: `data` holds the upscaled image
+   *   when synchronous; with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if a 1.x-only field (prompt, resemblance, detail, magicPromptOption, numImages) is passed or the image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const res = await api.upscale({ image: './low_res.jpg', upscaleFactor: 'x4' });
@@ -1057,7 +1079,9 @@ export class IdeogramAPI {
    * Generate images with Ideogram 4.0 (JSON body).
    *
    * @param params - Generation parameters; `dryRun: true` returns a PriceQuote
-   * @returns Generated images (sync), an acknowledgement to poll (`async`), or a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the images
+   *   when synchronous; with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const res = await api.generateV4({ prompt: 'A lighthouse at dawn', resolution: '2048x2048' });
@@ -1094,6 +1118,11 @@ export class IdeogramAPI {
   /**
    * Generate images on a transparent background with Ideogram 4.0 (PNG with alpha).
    *
+   * @param params - GenerateV4TransparentParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const res = await api.generateV4Transparent({ prompt: 'A cartoon fox mascot', outputResolution: '2k' });
    */
@@ -1128,6 +1157,12 @@ export class IdeogramAPI {
 
   /**
    * Generate images with a custom Ideogram 4.0 model.
+   *
+   * @param params - GenerateV4CustomParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if customModelUri is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const res = await api.generateV4Custom({
@@ -1212,6 +1247,11 @@ export class IdeogramAPI {
    * `mask` marks the area to edit (black = edit, white = keep); the API does not reliably
    * confine the edit to that area, so check the result.
    *
+   * @param params - GenerateV45Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const res = await api.generateV45({ prompt: 'A poster that says OPEN LATE', quality: 'high' });
    * const edit = await api.generateV45({ prompt: 'Make it night', images: ['./street.jpg'] });
@@ -1228,6 +1268,11 @@ export class IdeogramAPI {
    * Same fields as generateV45. 4.6 renders up to 4096x4096, adds the
    * 'auto_2k' / 'auto_4k' sizes, and runs 'very_low' quality without source images.
    *
+   * @param params - GenerateV46Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const res = await api.generateV46({ prompt: 'A poster that says OPEN LATE', size: 'auto_4k' });
    */
@@ -1243,6 +1288,11 @@ export class IdeogramAPI {
    * Accepts optional source images to edit. Does not support webhooks.
    * `styleType` and `colorPalette` narrow the choice to models that support
    * them, and cannot be combined with source images.
+   *
+   * @param params - GenerateAutoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const res = await api.generateAuto({ prompt: 'A watercolor map of Lisbon', aspectRatio: '16x9' });
@@ -1330,6 +1380,12 @@ export class IdeogramAPI {
    * `contextWindow` defaults to 'auto' (a region around the mask; without a
    * mask the whole image is edited).
    *
+   * @param params - PreciseEditV45Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const res = await api.preciseEditV45({
    *   prompt: 'Add round black sunglasses.',
@@ -1348,6 +1404,12 @@ export class IdeogramAPI {
    * Precise edit with Ideogram 4.6. Same fields as preciseEditV45; the whole-
    * image bound is 4096x4096 pixels (2048x2048 at 'very_low'), and an image
    * over 2048x2048 bills at the 4K price except at 'very_low'.
+   *
+   * @param params - PreciseEditV46Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const res = await api.preciseEditV46({ prompt: 'Add a red scarf.', image: './photo_4k.png' });
@@ -1383,6 +1445,11 @@ export class IdeogramAPI {
    * Generate SVG artwork with Ideogram Vector 1 (multipart). Always
    * asynchronous: resolves to a `generation_id`; retrieve the SVGs with
    * waitForGeneration, then extractSvgUrls.
+   *
+   * @param params - GenerateSvgParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.generateSvg({ prompt: 'A flat fox logo', useGradient: false });
@@ -1425,6 +1492,11 @@ export class IdeogramAPI {
    * Text to video with MiniMax H3 (JSON). Resolves to a `generation_id`;
    * retrieve the video with waitForGeneration, then extractVideoUrls.
    *
+   * @param params - MinimaxH3TextToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const ack = await api.minimaxH3TextToVideo({ prompt: 'A red fox in snow', duration: 5, resolution: '768P' });
    */
@@ -1451,6 +1523,12 @@ export class IdeogramAPI {
   /**
    * Image to video with MiniMax H3 (multipart): animate `image` as the first
    * frame, optionally ending on `endImage`.
+   *
+   * @param params - MinimaxH3ImageToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error if image (the first frame) is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.minimaxH3ImageToVideo({ prompt: 'The camera pans right', image: './beach.png' });
@@ -1485,6 +1563,11 @@ export class IdeogramAPI {
   /**
    * Reference to video with MiniMax H3 (multipart). Address references in the
    * prompt by position: "Image 1", "Audio 1". Audio needs a reference image.
+   *
+   * @param params - MinimaxH3ReferenceToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.minimaxH3ReferenceToVideo({
@@ -1521,6 +1604,11 @@ export class IdeogramAPI {
    * `generateAudio`: Ideogram's docs say audio roughly doubles the cost; at 480p / 4 s it did not
    * change the quote or the bill (2026-11-22). Run `dryRun` to see the price.
    *
+   * @param params - Seedance25TextToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const quote = await api.seedance25TextToVideo({ prompt: 'A red fox in snow', resolution: '1080p', dryRun: true });
    */
@@ -1548,6 +1636,12 @@ export class IdeogramAPI {
   /**
    * Image to video with Seedance 2.5 (multipart): animate `image` as the first
    * frame, optionally ending on `endImage`.
+   *
+   * @param params - Seedance25ImageToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error if image (the first frame) is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.seedance25ImageToVideo({ prompt: 'Waves roll in', image: './beach.png' });
@@ -1583,6 +1677,11 @@ export class IdeogramAPI {
   /**
    * Reference to video with Seedance 2.5 (multipart). Needs at least one
    * reference image; address references as "[Image1]".
+   *
+   * @param params - Seedance25ReferenceToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.seedance25ReferenceToVideo({
@@ -1748,6 +1847,13 @@ export class IdeogramAPI {
    * reference images. `size` 'source' (default) keeps the source shape at 2K,
    * 'source_4k' at 4K, or give an exact 'WIDTHxHEIGHT'. There is no magic prompt.
    *
+   * @param params - RemixV46Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error unless exactly one of image and imageAssetIdentifier is given, or if both referenceImages and
+   *   referenceImageAssetIdentifiers are given
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+   *
    * @example
    * const res = await api.remixV46({ prompt: 'As a watercolor', image: './photo.jpg', imageWeight: 60 });
    */
@@ -1762,6 +1868,13 @@ export class IdeogramAPI {
    * Remix an image with Ideogram 4.5 (multipart). Same fields as remixV46;
    * `size` is 'source' or a supported Ideogram 4.5 size.
    *
+   * @param params - RemixV45Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error unless exactly one of image and imageAssetIdentifier is given, or if both referenceImages and
+   *   referenceImageAssetIdentifiers are given
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+   *
    * @example
    * const res = await api.remixV45({ prompt: 'Make it night', image: './street.jpg', quality: 'medium' });
    */
@@ -1774,6 +1887,12 @@ export class IdeogramAPI {
 
   /**
    * Remix an image with Ideogram 4.0 (multipart). Omit `resolution` to keep the source's shape.
+   *
+   * @param params - RemixV4Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing, or if imageAssetIdentifier is passed (this endpoint takes an uploaded image only)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
    *
    * @example
    * const res = await api.remixV4({ prompt: 'Neon style', image: './photo.jpg', renderingSpeed: 'turbo' });
@@ -1798,6 +1917,12 @@ export class IdeogramAPI {
    * Remix an image with the model Ideogram picks (multipart). The image is
    * used for this request only. Palettes, style codes, presets and non-auto
    * style types work at resolution tier 1k only.
+   *
+   * @param params - RemixAutoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2GenerationResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing, or if imageAssetIdentifier is passed (this endpoint takes an uploaded image only)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
    *
    * @example
    * const res = await api.remixAuto({ prompt: 'As a travel poster', image: './photo.jpg', stylePreset: 'travel_poster' });
@@ -1831,6 +1956,11 @@ export class IdeogramAPI {
    *
    * There is no dryRun: the endpoint ignores `?dry_run=true` and describes the
    * image for real, billed ($0.01 on 2026-12-15).
+   *
+   * @param params - DescribeV4Params
+   * @returns A DescribeV4Response holding `json_prompt` and the description id
+   * @throws Error if `dryRun: true` is passed or image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
    *
    * @example
    * const { json_prompt } = await api.describeV4({ image: './photo.jpg', includeTags: true });
@@ -1881,6 +2011,12 @@ export class IdeogramAPI {
    * the body's status_code is in the message and on `error.body`). Every synchronous
    * image method added in 3.0, and edit(), applies the same check.
    *
+   * @param params - RemoveBackgroundParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a RemoveBackgroundResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+   *
    * @example
    * const res = await api.removeBackground({ image: './product.jpg' });
    */
@@ -1905,6 +2041,12 @@ export class IdeogramAPI {
   /**
    * Remove a masked object (multipart). Always asynchronous. The mask is
    * WHITE where to remove (>= 128): the opposite of edit()'s black-to-repaint mask.
+   *
+   * @param params - RemoveObjectParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error if image or mask is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.removeObject({ image: './street.jpg', mask: './car_mask.png' });
@@ -1936,6 +2078,12 @@ export class IdeogramAPI {
    * Ideogram 4.5 (multipart). People in the source are kept; people in the
    * reference are left out. Always asynchronous.
    *
+   * @param params - ReplaceBackgroundV45Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error if image or backgroundReference is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const ack = await api.replaceBackgroundV45({ image: './portrait.jpg', backgroundReference: './cafe.jpg' });
    */
@@ -1965,6 +2113,12 @@ export class IdeogramAPI {
   /**
    * Replace the background from a prompt with GPT Image 2 (multipart), keeping
    * the detected foreground; no mask. Always asynchronous.
+   *
+   * @param params - ReplaceBackgroundGptImage2Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.replaceBackgroundGptImage2({ image: './product.png', prompt: 'A marble countertop' });
@@ -1997,6 +2151,12 @@ export class IdeogramAPI {
    * Expand an image to a new aspect ratio with Nano Banana 2 (multipart).
    * Always asynchronous; the acknowledgement also carries the seed and output size.
    * `aspectRatio` is written 'W:H' ('16:9'), not '16x9'.
+   *
+   * @param params - ReframeNanoBanana2Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a ReframeNanoBanana2Response: the generation_id plus the seed and output size
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error if image or aspectRatio is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.reframeNanoBanana2({ image: './square.png', aspectRatio: '16:9' });
@@ -2059,6 +2219,12 @@ export class IdeogramAPI {
   /**
    * Upscale by regenerating at a higher tier with Nano Banana Pro ('1K', '2K' default, '4K').
    *
+   * @param params - UpscaleNanoBananaProParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a UpscaleResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+   *
    * @example
    * const res = await api.upscaleNanoBananaPro({ image: './photo.jpg', resolutionTier: '4K' });
    */
@@ -2074,6 +2240,12 @@ export class IdeogramAPI {
 
   /**
    * Creative upscale (x2, x4, x8) with Topaz Bloom 2, optionally prompt-guided.
+   *
+   * @param params - UpscaleTopazBloom2Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a UpscaleResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
    *
    * @example
    * const res = await api.upscaleTopazBloom2({ image: './sketch.png', upscaleFactor: 'x4', creativity: 5 });
@@ -2106,6 +2278,12 @@ export class IdeogramAPI {
   /**
    * Creative upscale (x2, x4, x8) with Topaz Redefine, guided by a prompt or `autoprompt`.
    *
+   * @param params - UpscaleTopazRedefineParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a UpscaleResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+   *
    * @example
    * const res = await api.upscaleTopazRedefine({ image: './old.jpg', autoprompt: true, texture: 2 });
    */
@@ -2129,6 +2307,12 @@ export class IdeogramAPI {
   /**
    * Upscale (x2, x4, x8) with Topaz Standard V2; no prompt.
    *
+   * @param params - UpscaleTopazStandard2Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a UpscaleResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+   *
    * @example
    * const res = await api.upscaleTopazStandard2({ image: './photo.jpg', upscaleFactor: 'x2', denoise: 0.3 });
    */
@@ -2141,6 +2325,12 @@ export class IdeogramAPI {
 
   /**
    * Upscale (x2, x4, x8) with Topaz Text Refine; same fields as Standard V2.
+   *
+   * @param params - UpscaleTopazTextRefineParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a UpscaleResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
    *
    * @example
    * const res = await api.upscaleTopazTextRefine({ image: './sign.jpg', upscaleFactor: 'x4' });
@@ -2165,6 +2355,12 @@ export class IdeogramAPI {
   /**
    * Upscale (x2, x4, x8) with Topaz Wonder 3.5; `enhancementStrength` sets how much detail is rebuilt.
    *
+   * @param params - UpscaleTopazWonder35Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a UpscaleResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+   *
    * @example
    * const res = await api.upscaleTopazWonder35({ image: './photo.jpg', enhancementStrength: 'low' });
    */
@@ -2183,6 +2379,12 @@ export class IdeogramAPI {
    * Upscale x2 or x4 with Topaz Wonder 4: denoise, deblur, fix compression
    * and recover faces in one pass. No x8; output at most 100 megapixels.
    *
+   * @param params - UpscaleTopazWonder4Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a UpscaleResponse: `data` holds the result when synchronous;
+   *   with `async: true` the same type without `data` (poll with waitForGeneration)
+   * @throws Error if image is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+   *
    * @example
    * const res = await api.upscaleTopazWonder4({ image: './old.jpg', upscaleFactor: 'x4' });
    */
@@ -2199,6 +2401,12 @@ export class IdeogramAPI {
    * Convert an image to SVG with Ideogram Vector 1 (multipart). Always
    * asynchronous: retrieve the SVG with waitForGeneration, then extractSvgUrls.
    * Pass exactly one of `image` and `imageAssetIdentifier`.
+   *
+   * @param params - VectorizeParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error unless exactly one of image and imageAssetIdentifier is given
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.vectorize({ image: './logo.png', mode: 'simple', useGradient: false });
@@ -2256,6 +2464,11 @@ export class IdeogramAPI {
    * Generate SVG artwork from a prompt with GPT Image 2.6 Flare (JSON; text
    * only). Always asynchronous. `aspectRatio` is 'W:H' ('16:9'), at most 3:1.
    *
+   * @param params - GenerateSvgGptParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const ack = await api.generateSvgGptImage26Flare({ prompt: 'A fox logo', quality: 'low' });
    */
@@ -2268,6 +2481,11 @@ export class IdeogramAPI {
 
   /**
    * Generate SVG artwork from a prompt with GPT Image 2.6 Sunburst. Same fields as the Flare method.
+   *
+   * @param params - GenerateSvgGptParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.generateSvgGptImage26Sunburst({ prompt: 'A sun icon', aspectRatio: '1:1' });
@@ -2287,6 +2505,11 @@ export class IdeogramAPI {
    * Not mapped: the endpoint's description also mentions reference videos
    * ([Video1]) and stored assets by identifier, but its request schema (2026-12-15)
    * defines no field for either, so there is nothing to send them in.
+   *
+   * @param params - Kling4Params; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.kling4({ prompt: '[Image1] walks to the camera', referenceImages: ['./hero.png'], duration: 5 });
@@ -2316,6 +2539,11 @@ export class IdeogramAPI {
 
   /**
    * Text to video with Kling v3 Standard (JSON), 3-15 seconds.
+   *
+   * @param params - Kling3TextToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.kling3TextToVideo({ prompt: 'A red fox in snow', duration: 5, cfgScale: 0.6 });
@@ -2349,6 +2577,12 @@ export class IdeogramAPI {
    * Image to video with Kling v3 Standard (multipart): animate `image`,
    * optionally ending on `endImage`.
    *
+   * @param params - Kling3ImageToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error if image (the first frame) is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const ack = await api.kling3ImageToVideo({ prompt: 'The camera pans right', image: './beach.png' });
    */
@@ -2381,6 +2615,11 @@ export class IdeogramAPI {
   /**
    * Text to video with Seedance 2.0 (JSON), 480p or 720p, 4-15 seconds.
    *
+   * @param params - Seedance2TextToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const quote = await api.seedance2TextToVideo({ prompt: 'A red fox in snow', dryRun: true });
    */
@@ -2407,6 +2646,12 @@ export class IdeogramAPI {
 
   /**
    * Image to video with Seedance 2.0 (multipart). Unlike 2.5, takes an aspect ratio.
+   *
+   * @param params - Seedance2ImageToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws Error if image (the first frame) is missing
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
    *
    * @example
    * const ack = await api.seedance2ImageToVideo({ prompt: 'Waves roll in', image: './beach.png' });
@@ -2440,6 +2685,11 @@ export class IdeogramAPI {
    * Reference to video with Seedance 2.0 (multipart). Needs at least one
    * reference image; address references as "@Image1".
    *
+   * @param params - Seedance2ReferenceToVideoParams; `dryRun: true` returns a PriceQuote
+   * @returns With `dryRun: true`, a PriceQuote; otherwise a V2Acknowledgement holding the generation_id
+   *   (always asynchronous: poll with waitForGeneration)
+   * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved)
+   *
    * @example
    * const ack = await api.seedance2ReferenceToVideo({ prompt: '@Image1 waves', referenceImages: ['./hero.png'] });
    */
@@ -2472,6 +2722,9 @@ export class IdeogramAPI {
    *
    * @param generationId - The generation_id returned by a v2 request
    * @param options - `timeoutMs`: request timeout (default 120000)
+   * @returns The GenerationStatus: `status`, plus `data` once completed
+   * @throws Error if generationId is empty or not a string
+   * @throws IdeogramAPIError for an API or network failure (a GET is never billed: `possiblyBilled` stays false)
    *
    * @example
    * const status = await api.getGeneration(res.generation_id);

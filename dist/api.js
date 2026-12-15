@@ -3,27 +3,45 @@
  *
  * Provides a unified interface for Ideogram image generation API:
  * - Generate (v3): Text-to-image generation
- * - Edit (v3): Image editing with masks
+ * - Edit (Ideogram 3.0 inpaint): Image editing with masks. On the v2 API since
+ *   package 3.0; takes dryRun and async like the other v2 methods.
  * - Remix (v3): Image remixing with prompts
  * - Reframe (v3): Reframe square images to different resolutions
  * - Replace Background (v3): Replace image backgrounds
- * - Upscale: 2x / 4x / 8x (v2 upscaler since 2.0; the v1 endpoint was retired)
+ * - Upscale: 2x / 4x / 8x (v2 upscaler since package 2.0; the v1 endpoint was retired)
  * - Describe: Get descriptions of images
  *
  * v2 image endpoints (Ideogram 4.0 / 4.5 / 4.6 / automatic model selection):
  * - generateV4, generateV4Transparent, generateV4Custom (JSON bodies)
  * - generateV45, generateV46, generateAuto, preciseEditV45, preciseEditV46 (multipart)
- * v2 always-asynchronous endpoints (respond with a generation_id to poll):
- * - generateSvg (Ideogram Vector 1)
- * - minimaxH3TextToVideo / ImageToVideo / ReferenceToVideo
- * - seedance25TextToVideo / ImageToVideo / ReferenceToVideo
- * - getGeneration / waitForGeneration retrieve every async result
- * Every v2 method accepts `dryRun: true`, which asks Ideogram to price the
- * request instead of running it and resolves to a PriceQuote. The library checks
- * that a price quote came back; if the API ran the request instead, it throws
- * EDRYRUNIGNORED (possiblyBilled true) with the result on `error.result`.
+ * Added in package 3.0: remixV46 / V45 / V4 / Auto, describeV4, removeBackground,
+ * removeObject, replaceBackgroundV45 / GptImage2, reframeNanoBanana2, the model
+ * upscalers (upscaleNanoBananaPro, upscaleTopaz*), vectorize, the GPT Image 2.6
+ * SVG methods, Kling and Seedance 2.0 video.
  *
- * The v3 operations and the v2 image default (`async` unset) are synchronous.
+ * v2 always-asynchronous methods (resolve to a generation_id, a V2Acknowledgement,
+ * to poll):
+ * - generateSvg, vectorize, generateSvgGptImage26Flare / Sunburst (SVG)
+ * - removeObject, replaceBackgroundV45, replaceBackgroundGptImage2,
+ *   reframeNanoBanana2 (the last also reports seed, width and height)
+ * - minimaxH3, seedance25, seedance2, kling4 and kling3 video methods
+ * getGeneration / waitForGeneration retrieve every async result.
+ *
+ * The other v2 methods are synchronous by default: they resolve to a response
+ * with `data`. With `async: true` they resolve to the same response type without
+ * `data` (generation_id, and where the type has them seed, width and height), to
+ * poll with waitForGeneration. This covers edit, upscale and the model upscalers,
+ * removeBackground, the remixes and every v2 image-generation method above.
+ *
+ * Every v2 method except describeV4 accepts `dryRun: true`, which asks Ideogram
+ * to price the request instead of running it and resolves to a PriceQuote. The
+ * library checks that a price quote came back; if the API ran the request
+ * instead, it throws EDRYRUNIGNORED (possiblyBilled true) with the result on
+ * `error.result`. describeV4 has no dry run: the endpoint ignores `dry_run` and
+ * bills, so passing `dryRun: true` throws before anything is sent.
+ *
+ * The v3 methods generate, remix, reframe, replaceBackground and describe are
+ * synchronous and take no dryRun or async.
  */
 import winston from 'winston';
 import { formDataSize, readBodyWithLimit, describeNetworkError, describeValue, assertTimerMs, sanitizeServerText, serverText, ResponseTooLargeError, } from './http.js';
@@ -1274,6 +1292,11 @@ export class IdeogramAPI {
      * There is no dryRun: the endpoint ignores `?dry_run=true` and describes the
      * image for real, billed ($0.01 on 2026-12-15).
      *
+     * @param params - DescribeV4Params
+     * @returns A DescribeV4Response holding `json_prompt` and the description id
+     * @throws Error if `dryRun: true` is passed or image is missing
+     * @throws IdeogramAPIError for an API or network failure (`possiblyBilled` says whether money may have moved; code 'ESTREAMFAILED' for a failure the API reports as HTTP 200)
+     *
      * @example
      * const { json_prompt } = await api.describeV4({ image: './photo.jpg', includeTags: true });
      */
@@ -1669,6 +1692,9 @@ export class IdeogramAPI {
      *
      * @param generationId - The generation_id returned by a v2 request
      * @param options - `timeoutMs`: request timeout (default 120000)
+     * @returns The GenerationStatus: `status`, plus `data` once completed
+     * @throws Error if generationId is empty or not a string
+     * @throws IdeogramAPIError for an API or network failure (a GET is never billed: `possiblyBilled` stays false)
      *
      * @example
      * const status = await api.getGeneration(res.generation_id);
