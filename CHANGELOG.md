@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Brings the library up to Ideogram's v2 API as published on 2026-12-15: 27 more endpoints, and `edit()` off the deprecated v1 edit endpoint. The `edit()` move breaks 2.x callers in the ways listed under **Changed**, so this is a major release (3.0.0); the README's "Migrating from 2.x" section has the before-and-after code. Fields were checked against Ideogram's OpenAPI document of 2026-12-15, and every new endpoint was dry-run live that day (free, unbilled) except `describe/ideogram-4`, which ignores `dry_run` (see below).
+Brings the library up to Ideogram's v2 API as published on 2026-12-15: 27 more endpoints, and `edit()` off the deprecated v1 edit endpoint. The `edit()` move breaks 2.x callers in the ways listed under **Changed**, so this is a major release (3.0.0); the README's "Migrating from 2.x" section has the before-and-after code. Fields were checked against Ideogram's OpenAPI document of 2026-12-15, and every new endpoint was dry-run live that day (free, unbilled) except `describe/ideogram-4`, which ignores `dry_run` (see below). A paid battery then ran each of the 27 new CLI commands once for real (sync image, `--wait` for SVG and video): all 27 exited 0 and saved their output, and Ideogram's usage log billed $3.10 over 27 line items, matching the dry-run quotes call for call.
 
 ### Added
 
