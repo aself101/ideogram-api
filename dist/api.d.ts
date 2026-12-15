@@ -25,7 +25,7 @@
  *
  * The v3 operations and the v2 image default (`async` unset) are synchronous.
  */
-import type { GenerateV4Params, GenerateV4TransparentParams, GenerateV4CustomParams, GenerateV45Params, GenerateV46Params, GenerateAutoParams, PreciseEditV45Params, PreciseEditV46Params, GenerateSvgParams, MinimaxH3TextToVideoParams, MinimaxH3ImageToVideoParams, MinimaxH3ReferenceToVideoParams, Seedance25TextToVideoParams, Seedance25ImageToVideoParams, Seedance25ReferenceToVideoParams, RemixV45Params, RemixV46Params, RemixV4Params, RemixAutoParams, DescribeV4Params, DescribeV4Response, RemoveBackgroundParams, RemoveObjectParams, ReplaceBackgroundV45Params, ReplaceBackgroundGptImage2Params, ReframeNanoBanana2Params, ReframeNanoBanana2Response, UpscaleNanoBananaProParams, UpscaleTopazBloom2Params, UpscaleTopazRedefineParams, UpscaleTopazStandard2Params, UpscaleTopazTextRefineParams, UpscaleTopazWonder35Params, UpscaleTopazWonder4Params, VectorizeParams, GenerateSvgGptParams, Kling4Params, Kling3TextToVideoParams, Kling3ImageToVideoParams, Seedance2TextToVideoParams, Seedance2ImageToVideoParams, Seedance2ReferenceToVideoParams, V2Acknowledgement, UpscaledImage, V2GenerationResponse, PriceQuote, GenerationStatus, GenerationDataItem, WaitForGenerationOptions, GeneratedImage, GenerateParams, EditParams, RemixParams, ReframeParams, ReplaceBackgroundParams, UpscaleParams, UpscaleResponse, DescribeParams, GenerationResponse, DescribeResponse, ImageData } from './types/index.js';
+import type { GenerateV4Params, GenerateV4TransparentParams, GenerateV4CustomParams, GenerateV45Params, GenerateV46Params, GenerateAutoParams, PreciseEditV45Params, PreciseEditV46Params, GenerateSvgParams, MinimaxH3TextToVideoParams, MinimaxH3ImageToVideoParams, MinimaxH3ReferenceToVideoParams, Seedance25TextToVideoParams, Seedance25ImageToVideoParams, Seedance25ReferenceToVideoParams, RemixV45Params, RemixV46Params, RemixV4Params, RemixAutoParams, DescribeV4Params, DescribeV4Response, RemoveBackgroundParams, RemoveObjectParams, ReplaceBackgroundV45Params, ReplaceBackgroundGptImage2Params, ReframeNanoBanana2Params, ReframeNanoBanana2Response, EditResponse, RemoveBackgroundResponse, UpscaleNanoBananaProParams, UpscaleTopazBloom2Params, UpscaleTopazRedefineParams, UpscaleTopazStandard2Params, UpscaleTopazTextRefineParams, UpscaleTopazWonder35Params, UpscaleTopazWonder4Params, VectorizeParams, GenerateSvgGptParams, Kling4Params, Kling3TextToVideoParams, Kling3ImageToVideoParams, Seedance2TextToVideoParams, Seedance2ImageToVideoParams, Seedance2ReferenceToVideoParams, V2Acknowledgement, UpscaledImage, V2GenerationResponse, PriceQuote, GenerationStatus, GenerationDataItem, WaitForGenerationOptions, GeneratedImage, GenerateParams, EditParams, RemixParams, ReframeParams, ReplaceBackgroundParams, UpscaleParams, UpscaleResponse, DescribeParams, GenerationResponse, DescribeResponse, ImageData } from './types/index.js';
 /**
  * Said once for a failed request that may have run and been charged. Messages
  * that carry it end with it exactly, so the CLI can tell it was already said.
@@ -223,8 +223,8 @@ export declare class IdeogramAPI {
     }): Promise<PriceQuote>;
     edit(params: EditParams & {
         dryRun?: false;
-    }): Promise<V2GenerationResponse>;
-    edit(params: EditParams): Promise<V2GenerationResponse | PriceQuote>;
+    }): Promise<EditResponse>;
+    edit(params: EditParams): Promise<EditResponse | PriceQuote>;
     /**
      * Remix image with Ideogram 3.0.
      * Transform images based on prompts while preserving certain characteristics.
@@ -559,6 +559,14 @@ export declare class IdeogramAPI {
     seedance25ReferenceToVideo(params: Seedance25ReferenceToVideoParams): Promise<V2Acknowledgement | PriceQuote>;
     /** Throw unless exactly one of an uploaded image and an asset identifier is given. */
     private _oneSource;
+    /**
+     * A synchronous v2 request that fails after Ideogram started streaming the
+     * answer comes back as HTTP 200 with `{ error, status_code }` and no
+     * generation_id (documented for remove-background; checked on every
+     * synchronous image endpoint, since such a body is never a success).
+     * Throws a possibly-billed IdeogramAPIError for it.
+     */
+    private _assertNotStreamFailure;
     /** Throw when a required image input is missing. */
     private _requireImage;
     /** POST a multipart form to a sync-capable v2 image endpoint and log the outcome. */
@@ -646,7 +654,9 @@ export declare class IdeogramAPI {
      *
      * A synchronous request that fails after the response started streaming
      * answers HTTP 200 with `{ error, status_code }`; this throws an
-     * IdeogramAPIError for it (possiblyBilled true, `status` = that status_code).
+     * IdeogramAPIError for it (possiblyBilled true, code 'ESTREAMFAILED'; `status` stays 200,
+     * the body's status_code is in the message and on `error.body`). Every synchronous
+     * image method added in 3.0, and edit(), applies the same check.
      *
      * @example
      * const res = await api.removeBackground({ image: './product.jpg' });
@@ -656,8 +666,8 @@ export declare class IdeogramAPI {
     }): Promise<PriceQuote>;
     removeBackground(params: RemoveBackgroundParams & {
         dryRun?: false;
-    }): Promise<V2GenerationResponse>;
-    removeBackground(params: RemoveBackgroundParams): Promise<V2GenerationResponse | PriceQuote>;
+    }): Promise<RemoveBackgroundResponse>;
+    removeBackground(params: RemoveBackgroundParams): Promise<RemoveBackgroundResponse | PriceQuote>;
     /**
      * Remove a masked object (multipart). Always asynchronous. The mask is
      * WHITE where to remove (>= 128): the opposite of edit()'s black-to-repaint mask.
@@ -864,6 +874,10 @@ export declare class IdeogramAPI {
      * `frames` (up to 10) set the timeline: the first opens, the last of two or
      * more closes. `referenceImages` (up to 10) are addressed as [Image1], ...
      *
+     * Not mapped: the endpoint's description also mentions reference videos
+     * ([Video1]) and stored assets by identifier, but its request schema (2026-12-15)
+     * defines no field for either, so there is nothing to send them in.
+     *
      * @example
      * const ack = await api.kling4({ prompt: '[Image1] walks to the camera', referenceImages: ['./hero.png'], duration: 5 });
      */
@@ -1056,5 +1070,5 @@ export declare function isPriceQuote(value: unknown): value is PriceQuote;
  */
 export declare function extractDescriptions(response: DescribeResponse): string[];
 export default IdeogramAPI;
-export type { GenerateParams, EditParams, RemixParams, ReframeParams, ReplaceBackgroundParams, UpscaleParams, UpscaleFactor, UpscaleResponse, UpscaledImage, DescribeParams, BaseGenerationParams, GenerationResponse, DescribeResponse, ImageData, Description, RenderingSpeed, MagicPromptOption, StyleType, DescribeModelVersion, ColorPalette, ColorPalettePreset, CustomColorPalette, OpenString, MagicPromptMode, RenderingSpeedV4, QualityV45, BackgroundV45, OutputResolutionTier, AutoResolutionTier, ImageSizeV46, AutoStyleType, V2ColorPalettePreset, V2ColorPalette, ImageInput, AudioInput, AssetType, AssetIdentifier, V2RequestOptions, V2CommonParams, V2DeliveryParams, GenerateV4Params, GenerateV4TransparentParams, GenerateV4CustomParams, GenerateV45Params, GenerateV46Params, GenerateAutoParams, PreciseEditV45Params, PreciseEditV46Params, SvgQuality, GenerateSvgParams, MinimaxH3AspectRatio, MinimaxH3Resolution, MinimaxH3PromptExpansionMode, Seedance25AspectRatio, Seedance25Resolution, VideoBaseParams, MinimaxH3TextToVideoParams, MinimaxH3ImageToVideoParams, MinimaxH3ReferenceToVideoParams, Seedance25TextToVideoParams, Seedance25ImageToVideoParams, Seedance25ReferenceToVideoParams, StyleTypeV2, RemixV45Params, RemixV46Params, RemixV4Params, RemixAutoParams, DescribeV4Params, DescribeV4Response, V4JsonPrompt, RemoveBackgroundParams, RemoveObjectParams, ReplaceBackgroundV45Params, ReplaceBackgroundGptImage2Params, NanoBanana2AspectRatio, ReframeNanoBanana2Params, ReframeNanoBanana2Response, UpscaleNanoBananaProParams, UpscaleTopazBloom2Params, UpscaleTopazRedefineParams, UpscaleTopazStandard2Params, UpscaleTopazTextRefineParams, UpscaleTopazWonder35Params, UpscaleTopazWonder4Params, VectorizeParams, GenerateSvgGptParams, Kling4Params, Kling3TextToVideoParams, Kling3ImageToVideoParams, Seedance2Resolution, Seedance2TextToVideoParams, Seedance2ImageToVideoParams, Seedance2ReferenceToVideoParams, V2Acknowledgement, GenerationKind, GeneratedImage, V2GenerationResponse, PriceQuote, GenerationStatusValue, GenerationDataItem, VideoGenerationItem, SvgGenerationItem, GenerationStatus, WaitForGenerationOptions, GenerationRejectReason, V2OperationKey, ValidationResult, ValidationParams, OperationConstraint, OperationConstraints, OperationKey, } from './types/index.js';
+export type { GenerateParams, EditParams, RemixParams, ReframeParams, ReplaceBackgroundParams, UpscaleParams, UpscaleFactor, UpscaleResponse, UpscaledImage, DescribeParams, BaseGenerationParams, GenerationResponse, DescribeResponse, ImageData, Description, RenderingSpeed, MagicPromptOption, StyleType, DescribeModelVersion, ColorPalette, ColorPalettePreset, CustomColorPalette, OpenString, MagicPromptMode, RenderingSpeedV4, QualityV45, BackgroundV45, OutputResolutionTier, AutoResolutionTier, ImageSizeV46, AutoStyleType, V2ColorPalettePreset, V2ColorPalette, ImageInput, AudioInput, AssetType, AssetIdentifier, V2RequestOptions, V2CommonParams, V2DeliveryParams, GenerateV4Params, GenerateV4TransparentParams, GenerateV4CustomParams, GenerateV45Params, GenerateV46Params, GenerateAutoParams, PreciseEditV45Params, PreciseEditV46Params, SvgQuality, GenerateSvgParams, MinimaxH3AspectRatio, MinimaxH3Resolution, MinimaxH3PromptExpansionMode, Seedance25AspectRatio, Seedance25Resolution, VideoBaseParams, MinimaxH3TextToVideoParams, MinimaxH3ImageToVideoParams, MinimaxH3ReferenceToVideoParams, Seedance25TextToVideoParams, Seedance25ImageToVideoParams, Seedance25ReferenceToVideoParams, StyleTypeV2, RemixV45Params, RemixV46Params, RemixV4Params, RemixAutoParams, DescribeV4Params, DescribeV4Response, V4JsonPrompt, RemoveBackgroundParams, RemoveObjectParams, ReplaceBackgroundV45Params, ReplaceBackgroundGptImage2Params, NanoBanana2AspectRatio, ReframeNanoBanana2Params, ReframeNanoBanana2Response, EditResponse, RemoveBackgroundResponse, RemovedBackgroundImage, UpscaleNanoBananaProParams, UpscaleTopazBloom2Params, UpscaleTopazRedefineParams, UpscaleTopazStandard2Params, UpscaleTopazTextRefineParams, UpscaleTopazWonder35Params, UpscaleTopazWonder4Params, VectorizeParams, GenerateSvgGptParams, Kling4Params, Kling3TextToVideoParams, Kling3ImageToVideoParams, Seedance2Resolution, Seedance2TextToVideoParams, Seedance2ImageToVideoParams, Seedance2ReferenceToVideoParams, V2Acknowledgement, GenerationKind, GeneratedImage, V2GenerationResponse, PriceQuote, GenerationStatusValue, GenerationDataItem, VideoGenerationItem, SvgGenerationItem, GenerationStatus, WaitForGenerationOptions, GenerationRejectReason, V2OperationKey, ValidationResult, ValidationParams, OperationConstraint, OperationConstraints, OperationKey, } from './types/index.js';
 //# sourceMappingURL=api.d.ts.map

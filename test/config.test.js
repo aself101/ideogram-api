@@ -249,16 +249,8 @@ describe('Operation Constraints', () => {
   });
 
   describe('edit-v3 constraints', () => {
-    it('should have prompt constraints', () => {
-      const constraints = OPERATION_CONSTRAINTS['edit-v3'];
-      expect(constraints.prompt.required).toBe(true);
-      expect(constraints.prompt.maxLength).toBe(10000);
-    });
-
-    it('should have numImages range', () => {
-      const constraints = OPERATION_CONSTRAINTS['edit-v3'];
-      expect(constraints.numImages.min).toBe(1);
-      expect(constraints.numImages.max).toBe(8);
+    it('are gone since 3.0 (edit is v2 inpaint; validateV2Params covers it)', () => {
+      expect(OPERATION_CONSTRAINTS['edit-v3']).toBeUndefined();
     });
   });
 
@@ -418,18 +410,10 @@ describe('Configuration Functions', () => {
     });
 
     describe('edit-v3 validation', () => {
-      it('should accept valid parameters', () => {
-        expect(() => {
-          validateOperationParams('edit-v3', {
-            prompt: 'change the sky'
-          });
-        }).not.toThrow();
-      });
-
-      it('should reject missing prompt', () => {
-        expect(() => {
-          validateOperationParams('edit-v3', {});
-        }).toThrow('Prompt is required');
+      it('throws and names the v2 validator (edit moved to v2 inpaint in 3.0)', () => {
+        expect(() => validateOperationParams('edit-v3', { prompt: 'change the sky' })).toThrow(
+          /validateV2Params\('inpaint-v3', params\)/
+        );
       });
     });
 

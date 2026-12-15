@@ -19,6 +19,8 @@ import type {
   GeneratedImage,
   UpscaleResponse,
   UpscaledImage,
+  RemoveBackgroundResponse,
+  RemovedBackgroundImage,
   V2OperationKey,
 } from './types/index.js';
 import {
@@ -637,9 +639,8 @@ function toValidationParams(
     operation.startsWith('upscale-') ||
     NEEDS_IMAGE.includes(operation) ||
     ((operation === 'remix-v46' || operation === 'remix-v45' || operation === 'vectorize') && !parsed.imageAsset);
-  // The edit / remix commands pass uppercase 2.x values through; validate them as the API receives them.
-  const lowered = operation === 'inpaint-v3';
-  const low = (v: string | undefined) => (lowered && v !== undefined ? v.toLowerCase() : v);
+  // edit's 2.x uppercase values are lowercased by validateV2Params('inpaint-v3') itself.
+  const low = (v: string | undefined) => v;
   return {
     prompt: options.prompt,
     numImages: parsed.numImages,
@@ -743,7 +744,7 @@ export async function executeV2(
     const spinner = createSpinner(options.dryRun ? 'Pricing request...' : 'Generating...');
     spinner.start();
 
-    let result: V2GenerationResponse | UpscaleResponse | PriceQuote;
+    let result: V2GenerationResponse | UpscaleResponse | RemoveBackgroundResponse | PriceQuote;
     let dryRunIgnored = false;
     try {
       switch (operation) {
@@ -873,6 +874,7 @@ export async function executeV2(
           result = await api.remixAuto({
             ...common,
             ...delivery,
+            seed,
             image: options.image as string,
             imageWeight: parsed.imageWeight,
             negativePrompt: options.negativePrompt,
@@ -915,7 +917,7 @@ export async function executeV2(
         throw error;
       }
       spinner.stop('⚠ Request ran for real\n');
-      result = real as V2GenerationResponse | UpscaleResponse;
+      result = real as V2GenerationResponse | UpscaleResponse | RemoveBackgroundResponse;
       dryRunIgnored = true;
     }
 
@@ -942,7 +944,7 @@ export async function executeV2(
       await saveV2Results(result.data, operation, name, globalOptions.outputDir, {
         rawResponse: result,
         generationId: result.generation_id,
-        seed: result.seed,
+        seed: 'seed' in result ? result.seed : undefined,
         generationKind,
         parameters,
       });
@@ -959,7 +961,7 @@ export async function executeV2(
         await saveV2Results(done.data || [], operation, name, globalOptions.outputDir, {
           rawResponse: done,
           generationId: result.generation_id,
-          seed: result.seed,
+          seed: 'seed' in result ? result.seed : undefined,
           generationKind,
           usageCostUsdMicros: done.usage_cost_usd_micros,
           parameters,
@@ -1088,7 +1090,7 @@ export async function executeAsyncV2(
             image: options.image as string,
             backgroundReference: options.backgroundReference as string,
             numImages,
-            private: options.private,
+            private: options.private === false ? false : undefined,
             webhookUrl: options.webhookUrl,
             dryRun: options.dryRun,
             timeoutMs,
@@ -1120,7 +1122,8 @@ export async function executeAsyncV2(
             shapeDensity: parsed.shapeDensity,
             colorVariety: parsed.colorVariety,
             useGradient: options.gradient === false ? false : undefined,
-            private: options.private,
+            // --no-private sets private=false; private is the API default, so only the opt-out is sent.
+            private: options.private === false ? false : undefined,
             targetCollectionId: options.targetCollection,
             webhookUrl: options.webhookUrl,
             dryRun: options.dryRun,
@@ -1136,7 +1139,7 @@ export async function executeAsyncV2(
             thinkingLevel: options.thinkingLevel,
             numImages,
             seed,
-            private: options.private,
+            private: options.private === false ? false : undefined,
             targetCollectionId: options.targetCollection,
           };
           result =
@@ -1327,9 +1330,7 @@ async function runModelUpscale(
 export async function executeDescribeV4(options: V2CliOptions, globalOptions: GlobalOptions): Promise<void> {
   try {
     setLogLevel(globalOptions.logLevel);
-    if (options.dryRun) {
-      throw new Error('describe-v4 has no dry run: the endpoint ignores dry_run and bills the request');
-    }
+    // No --dry-run option is registered on describe-v4 (commander refuses one): the endpoint ignores dry_run and bills.
     const timeoutMs = parseIntOption('--timeout', options.timeout, 1, MAX_TIMER_MS);
     validateV2Params('describe-v4', { hasImage: options.image !== undefined });
     await preflightV2Images('describe-v4', options);
@@ -1351,7 +1352,7 @@ export async function executeDescribeV4(options: V2CliOptions, globalOptions: Gl
       spinner.stop('✗ Describe failed\n');
       throw error;
     }
-    console.log(sanitizeServerText(JSON.stringify(result.json_prompt, null, 2), { keepNewlines: true }));
+    // Saved before anything is printed: the call was billed, so the response must not be lost to a print failure.
     const outputDir = path.join(globalOptions.outputDir, 'describe-v4');
     await ensureDirectory(outputDir);
     const target = await claimPath(path.join(outputDir, generateFilename(path.basename(options.image as string), 'json')));
@@ -1361,6 +1362,7 @@ export async function executeDescribeV4(options: V2CliOptions, globalOptions: Gl
       parameters: { ...options },
       response: result,
     });
+    console.log(sanitizeServerText(JSON.stringify(result.json_prompt, null, 2) ?? '', { keepNewlines: true }));
     console.log(`\n✓ Saved: ${target}\n`);
   } catch (error) {
     reportCommandError(toError(error));
@@ -1477,7 +1479,7 @@ async function discardClaimed(filePath: string): Promise<void> {
  * to disk; other result kinds are recorded in the metadata only.
  */
 async function saveV2Results(
-  items: Array<GenerationDataItem | GeneratedImage | UpscaledImage>,
+  items: Array<GenerationDataItem | GeneratedImage | UpscaledImage | RemovedBackgroundImage>,
   operation: string,
   promptOrName: string,
   baseOutputDir: string,

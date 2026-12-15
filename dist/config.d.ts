@@ -136,7 +136,7 @@ export declare const SEEDANCE_25_ASPECT_RATIOS: readonly ["auto", "21x9", "16x9"
 /** Resolution tiers for Seedance 2.5 video ('4k' added by Ideogram after 2026-11-22; seen 2026-12-15). */
 export declare const SEEDANCE_25_RESOLUTIONS: readonly ["480p", "720p", "1080p", "4k"];
 /** v2 style presets: the v1 STYLE_PRESETS, lowercase (inpaint, remix auto). */
-export declare const V2_STYLE_PRESETS: string[];
+export declare const V2_STYLE_PRESETS: readonly string[];
 /** Style types on the v2 Ideogram 3.0 endpoints (inpaint); same values as AUTO_STYLE_TYPES. */
 export declare const V2_STYLE_TYPES: readonly ["auto", "general", "realistic", "design", "custom", "fiction", "stylized"];
 /** Quality for remix 4.5 / 4.6 and GPT Image 2 background replacement. */
@@ -145,7 +145,11 @@ export declare const REMIX_QUALITIES: readonly ["low", "medium", "high"];
 export declare const REMIX_V46_SIZES: readonly ["source", "source_4k"];
 /** Resolution tiers for remix auto (no 4k, unlike generate auto). */
 export declare const REMIX_AUTO_RESOLUTION_TIERS: readonly ["1k", "2k"];
-/** The upscale models the v2 API offers besides 'auto' (each is its own endpoint and method). */
+/**
+ * The upscale models the v2 API offers besides 'auto'. A catalog only: each
+ * model is its own endpoint and method (upscaleTopazWonder4, ...); upscale()
+ * takes no model option.
+ */
 export declare const UPSCALE_MODELS: readonly ["nano-banana-pro", "topaz-bloom-2", "topaz-redefine", "topaz-standard-2", "topaz-text-refine", "topaz-wonder-3-5", "topaz-wonder-4"];
 /** Nano Banana Pro upscale tiers (uppercase, as the API spells them). */
 export declare const NANO_BANANA_PRO_RESOLUTION_TIERS: readonly ["1K", "2K", "4K"];
@@ -278,7 +282,6 @@ export declare const V2_LIMITS: {
     readonly replaceBackground: {
         readonly maxFileBytes: number;
         readonly gptPromptMaxLength: 4000;
-        readonly v45MaxImages: 4;
     };
     readonly reframeNanoBanana2: {
         readonly maxFileBytes: number;
@@ -554,8 +557,8 @@ export declare function redactApiKey(apiKey: string): string;
  * Validate operation-specific parameters before making API calls.
  * Catches invalid parameters early to save API credits.
  *
- * @param operation - Operation name (e.g., 'generate-v3', 'edit-v3', 'describe'). For upscaling
- *   and every other v2 operation use validateV2Params.
+ * @param operation - Operation name (e.g., 'generate-v3', 'remix-v3', 'describe'). For edit
+ *   (v2 inpaint since 3.0: 'inpaint-v3'), upscaling and every other v2 operation use validateV2Params.
  * @param params - Parameters to validate
  * @throws Error if validation fails
  *

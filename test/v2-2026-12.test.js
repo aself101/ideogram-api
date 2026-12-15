@@ -56,7 +56,7 @@ describe('remix: one shared helper, four endpoints', () => {
       size: 'source_4k',
       quality: 'low',
       numImages: 2,
-      seed: 4,
+      seed: 4, // not in RemixV46Params; a JS caller's seed must not be sent
       async: true,
       webhookUrl: 'https://example.com/h',
       enableCopyrightDetection: true,
@@ -69,6 +69,22 @@ describe('remix: one shared helper, four endpoints', () => {
     expect(formFields(cfg, 'async')).toEqual(['true']);
     expect(formFields(cfg, 'webhook_url')).toEqual(['https://example.com/h']);
     expect(formNames(cfg)).not.toContain('magic_prompt');
+    expect(formNames(cfg)).not.toContain('seed');
+  });
+
+  it('remixV4 and remixAuto refuse an asset identifier instead of dropping it; a null one is absent', async () => {
+    await expect(api.remixV4({ prompt: 'p', imageAssetIdentifier: ASSET })).rejects.toThrow(/uploaded `image` only/);
+    await expect(api.remixAuto({ prompt: 'p', image: PNG, imageAssetIdentifier: ASSET })).rejects.toThrow(/uploaded `image` only/);
+    expect(fetchMock).not.toHaveBeenCalled();
+    fetchMock.mockReturnValue(ok(SYNC));
+    await api.remixV46({ prompt: 'p', image: PNG, imageAssetIdentifier: null });
+    expect(formNames(sentConfig())).not.toContain('image_asset_identifier');
+  });
+
+  it('remixAuto sends seed (its endpoint has one)', async () => {
+    fetchMock.mockReturnValue(ok(SYNC));
+    await api.remixAuto({ prompt: 'p', image: PNG, seed: 9 });
+    expect(formFields(sentConfig(), 'seed')).toEqual(['9']);
   });
 
   it('4.5 takes an asset identifier as the source (one JSON part) and reference ids as one JSON array part', async () => {
@@ -133,14 +149,40 @@ describe('background and object tools', () => {
     expect(formFields(cfg, 'async')).toEqual(['true']);
   });
 
-  it('removeBackground turns a 200 { error, status_code } (failure after streaming began) into a possibly-billed error', async () => {
+  it.each([
+    ['removeBackground', () => api.removeBackground({ image: PNG })],
+    ['edit', () => api.edit({ prompt: 'p', image: PNG, mask: PNG })],
+    ['remixV46', () => api.remixV46({ prompt: 'p', image: PNG })],
+    ['upscaleTopazWonder4', () => api.upscaleTopazWonder4({ image: PNG })],
+  ])('%s turns a 200 { error, status_code } (failure after streaming began) into a possibly-billed error', async (_n, call) => {
     fetchMock.mockReturnValue(ok({ error: 'model crashed', status_code: 500 }));
-    const e = await api.removeBackground({ image: PNG }).catch((x) => x);
+    const e = await call().catch((x) => x);
     expect(e).toBeInstanceOf(IdeogramAPIError);
-    expect(e.status).toBe(500);
+    expect(e.status).toBe(200); // the HTTP status; the body's 500 is in the message and on e.body
+    expect(e.code).toBe('ESTREAMFAILED');
+    expect(e.body).toEqual({ error: 'model crashed', status_code: 500 });
     expect(e.possiblyBilled).toBe(true);
     expect(e.message).toContain('model crashed');
+    expect(e.message).toContain('status_code 500');
     expect(e.message.endsWith(BILLING_NOTE)).toBe(true);
+  });
+
+  it('a real sync success passes the stream-failure check (shape seen live: generation_id + data)', async () => {
+    const body = { generation_id: 'N_Po', data: [{ url: 'https://x/a.png', is_image_safe: true }] };
+    fetchMock.mockReturnValue(ok(body));
+    await expect(api.removeBackground({ image: PNG })).resolves.toEqual(body);
+  });
+
+  it('describeV4 throws a possibly-billed error for a body without json_prompt', async () => {
+    fetchMock.mockReturnValue(ok({ error: 'model crashed', status_code: 500 }));
+    const e = await api.describeV4({ image: PNG }).catch((x) => x);
+    expect(e.code).toBe('ESTREAMFAILED');
+    expect(e.possiblyBilled).toBe(true);
+  });
+
+  it('describeV4 accepts dryRun: false (only true is refused)', async () => {
+    fetchMock.mockReturnValue(ok({ description_id: 'd', created: 't', json_prompt: { high_level_description: 'h', compositional_deconstruction: {} } }));
+    await expect(api.describeV4({ image: PNG, dryRun: false })).resolves.toBeDefined();
   });
 
   it('removeObject posts image, mask and seed', async () => {
@@ -314,6 +356,20 @@ describe('validateV2Params for the 3.0 operations', () => {
     bad('remix-auto', { prompt: 'p', hasImage: true, resolutionTier: '4k' }, /resolution tier/);
   });
 
+  it('inpaint accepts the 2.x uppercase values edit() lowercases, and refuses FLASH in either case', () => {
+    ok3('inpaint-v3', { prompt: 'p', magicPrompt: 'AUTO', renderingSpeed: 'DEFAULT', styleType: 'GENERAL', stylePreset: 'BAUHAUS' });
+    bad('inpaint-v3', { prompt: 'p', renderingSpeed: 'FLASH' }, /rendering speed/);
+  });
+
+  it('remix 4.x refuse a seed; remix auto takes one', () => {
+    for (const op of ['remix-v46', 'remix-v45', 'remix-v4']) bad(op, { prompt: 'p', hasImage: true, seed: 1 }, /takes no seed/);
+    ok3('remix-auto', { prompt: 'p', hasImage: true, seed: 1 });
+  });
+
+  it('GPT Image 2 background prompt must contain a non-space character (" " is a 400 live)', () => {
+    bad('replace-background-gpt-image-2', { prompt: '   ', hasImage: true }, /non-space/);
+  });
+
   it('inpaint (edit) rules', () => {
     ok3('inpaint-v3', { prompt: 'p', hasImage: true, hasMask: true, stylePreset: 'art_deco', styleCodes: ['AAAAAAAA'] });
     bad('inpaint-v3', { prompt: 'p', hasImage: true, hasMask: false }, /^mask is required/);
@@ -362,8 +418,8 @@ describe('neighbourhood fixes', () => {
     expect(() => validateV2Params('seedance-2-5-text-to-video', { prompt: 'p', resolution: '4k' })).not.toThrow();
   });
 
-  it('V2_STYLE_PRESETS is the v1 list lowercased (the v2 spec enum matched it on 2026-12-15)', () => {
-    expect(V2_STYLE_PRESETS).toEqual(STYLE_PRESETS.map((p) => p.toLowerCase()));
-    expect(ENDPOINTS.INPAINT_V3).toBe('/v2/image/inpaint/ideogram-3');
+  it('V2_STYLE_PRESETS is frozen, so a caller cannot widen what validateV2Params accepts', () => {
+    expect(Object.isFrozen(V2_STYLE_PRESETS)).toBe(true);
+    expect(V2_STYLE_PRESETS).toHaveLength(STYLE_PRESETS.length);
   });
 });

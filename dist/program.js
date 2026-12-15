@@ -452,10 +452,10 @@ export function createProgram() {
     /**
      * Add the options every v2 generation command shares.
      */
-    function addV2CommonOptions(cmd, { delivery = true, magic = true } = {}) {
-        cmd
-            .option('-n, --num-images <number>', 'Number of images (1-8)')
-            .option('--seed <number>', 'Random seed (0-2147483647)');
+    function addV2CommonOptions(cmd, { delivery = true, magic = true, seed = true } = {}) {
+        cmd.option('-n, --num-images <number>', 'Number of images (1-8)');
+        if (seed)
+            cmd.option('--seed <number>', 'Random seed (0-2147483647)');
         if (magic)
             cmd.option('--magic-prompt <mode>', 'Magic prompt (auto, on, off)');
         cmd
@@ -579,7 +579,7 @@ export function createProgram() {
             .option('--reference-asset <specs...>', 'Existing assets as references (max 4; not with --reference-images)')
             .option('--image-weight <1-100>', 'How closely to follow the source; not with a size of another aspect ratio')
             .option('--size <size>', `Output size: ${sizes}`)
-            .option('--quality <q>', `Quality (${REMIX_QUALITIES.join(', ')})`), { magic: false }).action(async (options) => {
+            .option('--quality <q>', `Quality (${REMIX_QUALITIES.join(', ')})`), { magic: false, seed: false }).action(async (options) => {
             await executeV2(op, options, program.opts());
         });
     }
@@ -591,7 +591,7 @@ export function createProgram() {
         .requiredOption('-i, --image <path>', 'Image to transform (required, max 50MB)')
         .option('--image-weight <1-100>', 'How closely to follow the source')
         .option('-r, --resolution <size>', 'Resolution (see list-v4-resolutions); omit to keep the source shape')
-        .option('--rendering-speed <speed>', `Rendering speed (${V4_RENDERING_SPEEDS.join(', ')})`), { magic: false }).action(async (options) => {
+        .option('--rendering-speed <speed>', `Rendering speed (${V4_RENDERING_SPEEDS.join(', ')})`), { magic: false, seed: false }).action(async (options) => {
         await executeV2('remix-v4', options, program.opts());
     });
     // REMIX-AUTO command
@@ -860,11 +860,11 @@ export function createProgram() {
         .requiredOption('-i, --image <path>', 'Source image; its people are kept (required, max 50MB)')
         .requiredOption('--background-reference <path>', 'Photo of the setting to match; its people are not copied (required)')
         .option('-n, --num-images <number>', 'Number of images (1-4)')
-        .option('--private', 'Keep results private (the default)')).action(async (options) => {
+        .option('--no-private', 'Allow results into the public gallery (private is the default)')).action(async (options) => {
         await executeAsyncV2('replace-background-v45', options, program.opts());
     });
     addAsyncOptions(program
-        .command('replace-background-gpt')
+        .command('replace-background-gpt-image-2')
         .description('Replace the background from a prompt with GPT Image 2 (no mask)')
         .requiredOption('-p, --prompt <text>', 'The new background (max 4,000 characters) (required)')
         .requiredOption('-i, --image <path>', 'Source image (required; sides multiples of 16, 655,360-8,294,400 pixels)')
@@ -874,7 +874,7 @@ export function createProgram() {
         await executeAsyncV2('replace-background-gpt-image-2', options, program.opts());
     });
     addAsyncOptionsNoWebhook(program
-        .command('reframe-nano-banana')
+        .command('reframe-nano-banana-2')
         .description('Expand an image to a new aspect ratio with Nano Banana 2')
         .requiredOption('-i, --image <path>', 'Image to expand (required, max 50MB)')
         .requiredOption('-a, --aspect-ratio <ratio>', `Aspect ratio, W:H (${NANO_BANANA_2_REFRAME_ASPECT_RATIOS.join(', ')}) (required)`)
@@ -890,13 +890,13 @@ export function createProgram() {
         .option('--shape-density <1-16>', 'Shape detail level, fractions allowed (default 14)')
         .option('--color-variety <1-8>', 'Color variety level, fractions allowed (default 7)')
         .option('--no-gradient', 'Fill every shape with one flat color')
-        .option('--private', 'Keep outputs private (the default)')
+        .option('--no-private', 'Allow outputs into the public gallery (private is the default)')
         .option('--target-collection <id>', 'Writable destination collection ID')).action(async (options) => {
         await executeAsyncV2('vectorize', options, program.opts());
     });
     for (const [name, op, model] of [
-        ['generate-svg-flare', 'generate-svg-gpt-image-2-6-flare', 'GPT Image 2.6 Flare'],
-        ['generate-svg-sunburst', 'generate-svg-gpt-image-2-6-sunburst', 'GPT Image 2.6 Sunburst'],
+        ['generate-svg-gpt-image-2-6-flare', 'generate-svg-gpt-image-2-6-flare', 'GPT Image 2.6 Flare'],
+        ['generate-svg-gpt-image-2-6-sunburst', 'generate-svg-gpt-image-2-6-sunburst', 'GPT Image 2.6 Sunburst'],
     ]) {
         addAsyncOptions(program
             .command(name)
@@ -907,13 +907,13 @@ export function createProgram() {
             .option('--thinking-level <level>', `Planning effort (${GPT_SVG_THINKING_LEVELS.join(', ')})`)
             .option('-n, --num-images <number>', 'Number of SVGs (1-8)')
             .option('--seed <number>', 'Random seed (0-2147483647)')
-            .option('--private', 'Keep outputs private (the default)')
+            .option('--no-private', 'Allow outputs into the public gallery (private is the default)')
             .option('--target-collection <id>', 'Writable destination collection ID')).action(async (options) => {
             await executeAsyncV2(op, options, program.opts());
         });
     }
     addAsyncOptions(program
-        .command('kling-video')
+        .command('kling-4')
         .description('Generate a video with Kling 4.0 (3-30s, up to 1080p)')
         .requiredOption('-p, --prompt <text>', 'Prompt (max 11,000 characters); refer to references as [Image1] (required)')
         .option('--frames <paths...>', 'Up to 10 images in timeline order: the first opens, the last closes')
@@ -924,8 +924,8 @@ export function createProgram() {
         await executeAsyncV2('kling-4', options, program.opts());
     });
     for (const [name, op, inputs] of [
-        ['kling-text-to-video', 'kling-3-text-to-video', 'text'],
-        ['kling-image-to-video', 'kling-3-image-to-video', 'image'],
+        ['kling-3-text-to-video', 'kling-3-text-to-video', 'text'],
+        ['kling-3-image-to-video', 'kling-3-image-to-video', 'image'],
     ]) {
         const cmd = program
             .command(name)
@@ -949,9 +949,9 @@ export function createProgram() {
         });
     }
     for (const [name, op, inputs] of [
-        ['seedance2-text-to-video', 'seedance-2-text-to-video', 'text'],
-        ['seedance2-image-to-video', 'seedance-2-image-to-video', 'image'],
-        ['seedance2-reference-to-video', 'seedance-2-reference-to-video', 'reference'],
+        ['seedance-2-text-to-video', 'seedance-2-text-to-video', 'text'],
+        ['seedance-2-image-to-video', 'seedance-2-image-to-video', 'image'],
+        ['seedance-2-reference-to-video', 'seedance-2-reference-to-video', 'reference'],
     ]) {
         const cmd = program
             .command(name)

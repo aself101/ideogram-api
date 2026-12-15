@@ -356,7 +356,6 @@ export interface OperationConstraint {
  */
 export type OperationKey =
   | 'generate-v3'
-  | 'edit-v3'
   | 'remix-v3'
   | 'reframe-v3'
   | 'replace-background-v3'
@@ -820,8 +819,12 @@ export interface Seedance25ReferenceToVideoParams extends VideoBaseParams {
 /** Style types on the v2 Ideogram 3.0 endpoints (lowercase; adds custom and stylized). */
 export type StyleTypeV2 = OpenString<'auto' | 'general' | 'realistic' | 'design' | 'custom' | 'fiction' | 'stylized'>;
 
-/** Fields shared by the remix endpoints. */
-interface RemixBaseParams extends V2CommonParams, V2DeliveryParams {
+/**
+ * Fields shared by the remix endpoints. No `seed`: the 4.6, 4.5 and 4.0 remix
+ * endpoints have none (the API ignores one: a negative seed priced fine, dry run
+ * 2026-12-15); remixAuto adds it back.
+ */
+interface RemixBaseParams extends Omit<V2CommonParams, 'seed'>, V2DeliveryParams {
   /** How closely the result follows the source (1-100). Omit to let the server choose from the prompt. */
   imageWeight?: number;
 }
@@ -865,6 +868,8 @@ export interface RemixV4Params extends RemixBaseParams {
 export interface RemixAutoParams extends RemixBaseParams {
   /** The image to remix (max 50MB). Used for this request only; not saved. */
   image: ImageInput;
+  /** Honored only when the chosen model supports reproducible remixes. */
+  seed?: number;
   negativePrompt?: string;
   /** 'WIDTHxHEIGHT'; served at the closest supported size. Not with aspectRatio. */
   resolution?: string;
@@ -970,6 +975,25 @@ export interface ReframeNanoBanana2Params extends V2RequestOptions {
   aspectRatio: NanoBanana2AspectRatio;
   /** 1-4. */
   numImages?: number;
+}
+
+/** Response from edit() (v2 inpaint): the images (sync) plus the seed and output size the request resolved to. */
+export interface EditResponse extends V2GenerationResponse {
+  seed: number;
+  width: number;
+  height: number;
+}
+
+/** One foreground image from removeBackground: only `url` and `is_image_safe` (spec, 2026-12-15). */
+export interface RemovedBackgroundImage {
+  url?: string | null;
+  is_image_safe: boolean;
+}
+
+/** Response from removeBackground: one foreground image in `data` when synchronous. */
+export interface RemoveBackgroundResponse {
+  generation_id: string;
+  data?: RemovedBackgroundImage[];
 }
 
 /** Acknowledgement from Nano Banana 2 reframe: the id plus the seed and output size it resolved to. */
@@ -1117,7 +1141,10 @@ interface Kling3BaseParams extends VideoBaseParams {
   generateAudio?: boolean;
   /** 'customize' (default) follows the prompt; 'intelligent' lets the model plan shots. */
   shotType?: OpenString<'customize' | 'intelligent'>;
-  /** Prompt adherence 0-1 (default 0.5). Sent as a number (dry run 2026-12-15: a string is rejected). */
+  /**
+   * Prompt adherence 0-1 (default 0.5). Text to video (JSON) sends it as a number: that endpoint
+   * rejects a string (dry run 2026-12-15). Image to video (multipart) sends it as text, which it accepts.
+   */
   cfgScale?: number;
 }
 
@@ -1291,6 +1318,7 @@ export type GenerationRejectReason = OpenString<
   | 'priority_credit_required'
   | 'inflight_limit'
   | 'feature_limit'
+  | 'app_user_limit'
 >;
 
 /** v2 operation keys accepted by validateV2Params. Derived from the `V2_OPERATION_KEYS` list in config.ts, so the two cannot drift. */

@@ -197,7 +197,7 @@ export const SEEDANCE_25_RESOLUTIONS = ['480p', '720p', '1080p', '4k'];
 // ---- Added 2026-12-15 (3.0). Values from the v2 OpenAPI document of that date;
 // where a rule came from a live dry run instead, the comment says so. ----
 /** v2 style presets: the v1 STYLE_PRESETS, lowercase (inpaint, remix auto). */
-export const V2_STYLE_PRESETS = STYLE_PRESETS.map((p) => p.toLowerCase());
+export const V2_STYLE_PRESETS = Object.freeze(STYLE_PRESETS.map((p) => p.toLowerCase()));
 /** Style types on the v2 Ideogram 3.0 endpoints (inpaint); same values as AUTO_STYLE_TYPES. */
 export const V2_STYLE_TYPES = ['auto', 'general', 'realistic', 'design', 'custom', 'fiction', 'stylized'];
 /** Quality for remix 4.5 / 4.6 and GPT Image 2 background replacement. */
@@ -206,7 +206,11 @@ export const REMIX_QUALITIES = ['low', 'medium', 'high'];
 export const REMIX_V46_SIZES = ['source', 'source_4k'];
 /** Resolution tiers for remix auto (no 4k, unlike generate auto). */
 export const REMIX_AUTO_RESOLUTION_TIERS = ['1k', '2k'];
-/** The upscale models the v2 API offers besides 'auto' (each is its own endpoint and method). */
+/**
+ * The upscale models the v2 API offers besides 'auto'. A catalog only: each
+ * model is its own endpoint and method (upscaleTopazWonder4, ...); upscale()
+ * takes no model option.
+ */
 export const UPSCALE_MODELS = [
     'nano-banana-pro',
     'topaz-bloom-2',
@@ -307,7 +311,7 @@ export const V2_LIMITS = {
     describeV4: { maxFileBytes: 10 * MiB },
     removeBackground: { maxFileBytes: 25 * MiB },
     removeObject: { maxFileBytes: 50 * MiB },
-    replaceBackground: { maxFileBytes: 50 * MiB, gptPromptMaxLength: 4000, v45MaxImages: 4 },
+    replaceBackground: { maxFileBytes: 50 * MiB, gptPromptMaxLength: 4000 },
     reframeNanoBanana2: { maxFileBytes: 50 * MiB, maxImages: 4 },
     upscaleModels: {
         maxFileBytes: 50 * MiB,
@@ -334,8 +338,10 @@ export const V2_LIMITS = {
 /** Prompt length limit for a v2 operation. */
 function promptMaxLengthFor(operation) {
     const L = V2_LIMITS;
-    if (operation === 'generate-svg' || operation.startsWith('generate-svg-gpt-'))
+    if (operation === 'generate-svg')
         return L.svg.promptMaxLength;
+    if (operation.startsWith('generate-svg-gpt-'))
+        return L.gptSvg.promptMaxLength;
     if (operation.startsWith('minimax-h3-'))
         return L.minimaxH3.promptMaxLength;
     if (operation.startsWith('seedance-2-5-'))
@@ -665,6 +671,10 @@ export function validateV2Params(operation, params) {
             if (!params.prompt || typeof params.prompt !== 'string') {
                 throw new Error(`Prompt is required and must be a string: pass the prompt text as a non-empty string (got ${describeValue(params.prompt)})`);
             }
+            // The GPT Image 2 background prompt must contain a non-space character (spec pattern \S; "   " is a 400).
+            if (operation === 'replace-background-gpt-image-2' && !/\S/.test(params.prompt)) {
+                throw new Error('Prompt must contain a non-space character');
+            }
             const promptMax = promptMaxLengthFor(operation);
             if (params.prompt.length > promptMax) {
                 throw new Error(`Prompt exceeds maximum length of ${promptMax} characters`);
@@ -684,7 +694,8 @@ export function validateV2Params(operation, params) {
             throw new Error(`seed must be an integer between ${L.seed.min} and ${L.seed.max}`);
         }
     }
-    checkEnum('magic prompt mode', params.magicPrompt, V2_MAGIC_PROMPT_MODES);
+    if (operation !== 'inpaint-v3')
+        checkEnum('magic prompt mode', params.magicPrompt, V2_MAGIC_PROMPT_MODES);
     if (params.webhookUrl !== undefined) {
         if (NO_WEBHOOK_OPERATIONS.includes(operation)) {
             throw new Error(`${operation === 'generate-auto' ? 'The auto endpoint' : operation} does not accept a webhook URL`);
@@ -888,9 +899,12 @@ export function validateV2Params(operation, params) {
                 throw new Error('image is required: pass a file path or a Buffer as `image`');
             if (params.hasMask === false)
                 throw new Error('mask is required: pass a file path or a Buffer as `mask`');
-            checkEnum('rendering speed', params.renderingSpeed, V4_RENDERING_SPEEDS);
-            checkEnum('style type', params.styleType, V2_STYLE_TYPES);
-            checkStyle(params);
+            // edit() sends 2.x uppercase values lowercase, so validate them as the API receives them.
+            const low = (v) => v?.toLowerCase();
+            checkEnum('magic prompt mode', low(params.magicPrompt), V2_MAGIC_PROMPT_MODES);
+            checkEnum('rendering speed', low(params.renderingSpeed), V4_RENDERING_SPEEDS);
+            checkEnum('style type', low(params.styleType), V2_STYLE_TYPES);
+            checkStyle({ ...params, stylePreset: low(params.stylePreset) });
             const refs = params.styleReferenceImageCount ?? 0;
             if (refs > L.inpaint.maxStyleReferenceImages) {
                 throw new Error(`At most ${L.inpaint.maxStyleReferenceImages} style reference images are allowed`);
@@ -901,7 +915,7 @@ export function validateV2Params(operation, params) {
         case 'remix-v45':
         case 'remix-v4':
         case 'remix-auto': {
-            const assetSource = params.imageAssetIdentifier !== undefined;
+            const assetSource = params.imageAssetIdentifier != null;
             if (assetSource && (operation === 'remix-v4' || operation === 'remix-auto')) {
                 throw new Error(`${operation} takes an uploaded image only, not an image asset identifier`);
             }
@@ -913,6 +927,9 @@ export function validateV2Params(operation, params) {
             }
             if (assetSource)
                 checkAssetIdentifier(params.imageAssetIdentifier);
+            if (operation !== 'remix-auto' && params.seed !== undefined) {
+                throw new Error(`${operation} takes no seed (the endpoint ignores one)`);
+            }
             checkIntRange('imageWeight', params.imageWeight, L.remix.imageWeight.min, L.remix.imageWeight.max);
             if (operation === 'remix-v46' || operation === 'remix-v45') {
                 checkEnum('quality', params.quality, REMIX_QUALITIES);
@@ -1023,7 +1040,8 @@ export function validateV2Params(operation, params) {
         }
         case 'vectorize': {
             const V = L.vectorize;
-            const hasAsset = params.imageAssetIdentifier !== undefined;
+            // "Provide exactly one of image_asset_identifier or image." is the API's own 400 (dry run 2026-12-15).
+            const hasAsset = params.imageAssetIdentifier != null;
             if (hasAsset && params.hasImage)
                 throw new Error('Pass the source as image or imageAssetIdentifier, not both');
             if (!hasAsset && params.hasImage === false) {
@@ -1112,16 +1130,6 @@ export const OPERATION_CONSTRAINTS = {
         stylePreset: { options: STYLE_PRESETS },
         colorPalette: { presets: COLOR_PALETTE_PRESETS },
     },
-    'edit-v3': {
-        prompt: { required: true, maxLength: 10000 },
-        image: { required: true, formats: ['JPEG', 'PNG', 'WebP', 'GIF'] },
-        mask: { required: true, formats: ['JPEG', 'PNG', 'WebP', 'GIF'] },
-        magicPrompt: { options: MAGIC_PROMPT_OPTIONS, default: 'AUTO' },
-        numImages: { min: 1, max: 8, default: 1 },
-        renderingSpeed: { options: RENDERING_SPEEDS, default: 'DEFAULT' },
-        styleType: { options: STYLE_TYPES },
-        stylePreset: { options: STYLE_PRESETS },
-    },
     'remix-v3': {
         prompt: { required: true, maxLength: 10000 },
         image: { required: true, formats: ['JPEG', 'PNG', 'WebP', 'GIF'] },
@@ -1207,8 +1215,8 @@ export function redactApiKey(apiKey) {
  * Validate operation-specific parameters before making API calls.
  * Catches invalid parameters early to save API credits.
  *
- * @param operation - Operation name (e.g., 'generate-v3', 'edit-v3', 'describe'). For upscaling
- *   and every other v2 operation use validateV2Params.
+ * @param operation - Operation name (e.g., 'generate-v3', 'remix-v3', 'describe'). For edit
+ *   (v2 inpaint since 3.0: 'inpaint-v3'), upscaling and every other v2 operation use validateV2Params.
  * @param params - Parameters to validate
  * @throws Error if validation fails
  *
@@ -1217,6 +1225,9 @@ export function redactApiKey(apiKey) {
  * validateOperationParams('remix-v3', { prompt: 'watercolor', imageWeight: 55 });
  */
 export function validateOperationParams(operation, params) {
+    if (operation === 'edit-v3') {
+        throw new Error("edit moved to Ideogram's v2 inpaint endpoint in 3.0: validate it with validateV2Params('inpaint-v3', params)");
+    }
     const constraints = OPERATION_CONSTRAINTS[operation];
     if (!constraints) {
         throw new Error(`Unknown operation: ${operation}`);

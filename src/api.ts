@@ -68,6 +68,8 @@ import type {
   ReplaceBackgroundGptImage2Params,
   ReframeNanoBanana2Params,
   ReframeNanoBanana2Response,
+  EditResponse,
+  RemoveBackgroundResponse,
   UpscaleNanoBananaProParams,
   UpscaleTopazBloom2Params,
   UpscaleTopazRedefineParams,
@@ -210,12 +212,12 @@ function isRetryablePollFailure(error: IdeogramAPIError): boolean {
 /** Bytes of an unparseable response body kept on the error. */
 const BODY_EXCERPT_BYTES = 500;
 
-/** Normalize a v2 color palette: a bare preset name becomes `{ name }`. */
 /** Lowercase a string option (2.x uppercase enum values on v2 endpoints); other values pass through. */
 function lowerOf<T>(value: T): T | string {
   return typeof value === 'string' ? value.toLowerCase() : value;
 }
 
+/** Normalize a v2 color palette: a bare preset name becomes `{ name }`. */
 function toPaletteObject(palette: V2ColorPalette | undefined): object | undefined {
   if (palette === undefined) return undefined;
   return typeof palette === 'string' ? { name: palette } : palette;
@@ -776,9 +778,9 @@ export class IdeogramAPI {
    * });
    */
   async edit(params: EditParams & { dryRun: true }): Promise<PriceQuote>;
-  async edit(params: EditParams & { dryRun?: false }): Promise<V2GenerationResponse>;
-  async edit(params: EditParams): Promise<V2GenerationResponse | PriceQuote>;
-  async edit(params: EditParams): Promise<V2GenerationResponse | PriceQuote> {
+  async edit(params: EditParams & { dryRun?: false }): Promise<EditResponse>;
+  async edit(params: EditParams): Promise<EditResponse | PriceQuote>;
+  async edit(params: EditParams): Promise<EditResponse | PriceQuote> {
     if (params.colorPalette !== undefined) {
       throw new Error(
         "edit() uses Ideogram's v2 inpaint endpoint since 3.0 (the v1 edit endpoint was deprecated), which takes no color palette. " +
@@ -813,16 +815,11 @@ export class IdeogramAPI {
       async: params.async,
       webhook_url: params.webhookUrl,
     });
-    const result = await this._request<V2GenerationResponse | PriceQuote>({
-      method: 'POST',
-      endpoint: ENDPOINTS.INPAINT_V3,
-      query: this._v2Query(params.dryRun),
-      form: formData,
-      timeoutMs: params.timeoutMs ?? V2_TIMEOUT_MS,
+    return this._postImageForm<EditResponse>('Ideogram 3.0 inpaint', ENDPOINTS.INPAINT_V3, formData, {
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
       maxBodyBytes: BODY_LIMITS.inpaint,
     });
-    this._logV2Result('Ideogram 3.0 inpaint', result);
-    return result;
   }
 
   /**
@@ -1620,16 +1617,51 @@ export class IdeogramAPI {
   // ==================== v2: added 2026-12-15 (3.0) ====================
 
   /** Throw unless exactly one of an uploaded image and an asset identifier is given. */
-  private _oneSource(image: ImageInput | undefined | null, asset: AssetIdentifier | undefined, what: string): void {
+  private _oneSource(
+    image: ImageInput | undefined | null,
+    asset: AssetIdentifier | undefined | null,
+    what: string,
+    assetAllowed = true
+  ): void {
     const hasImage = image !== undefined && image !== null;
-    if (hasImage && asset !== undefined) {
+    const hasAsset = asset !== undefined && asset !== null;
+    if (hasAsset && !assetAllowed) {
+      throw new Error(`This endpoint takes the ${what} as an uploaded \`image\` only, not an imageAssetIdentifier`);
+    }
+    if (hasImage && hasAsset) {
       throw new Error(`Pass the ${what} as image or imageAssetIdentifier, not both`);
     }
-    if (!hasImage && asset === undefined) {
+    if (!hasImage && !hasAsset) {
       throw new Error(
-        `image is required: pass a file path or a Buffer as \`image\`, or an existing asset as \`imageAssetIdentifier\` (got ${describeValue(image)})`
+        assetAllowed
+          ? `image is required: pass a file path or a Buffer as \`image\`, or an existing asset as \`imageAssetIdentifier\` (got ${describeValue(image)})`
+          : `image is required: pass a file path or a Buffer as \`image\` (got ${describeValue(image)})`
       );
     }
+  }
+
+  /**
+   * A synchronous v2 request that fails after Ideogram started streaming the
+   * answer comes back as HTTP 200 with `{ error, status_code }` and no
+   * generation_id (documented for remove-background; checked on every
+   * synchronous image endpoint, since such a body is never a success).
+   * Throws a possibly-billed IdeogramAPIError for it.
+   */
+  private _assertNotStreamFailure(label: string, result: unknown): void {
+    if (typeof result !== 'object' || result === null || isPriceQuote(result)) return;
+    const body = result as { generation_id?: unknown; data?: unknown; error?: unknown; status_code?: unknown };
+    if (typeof body.generation_id === 'string' || Array.isArray(body.data)) return;
+    if (typeof body.error !== 'string' && typeof body.status_code !== 'number') return;
+    const code = typeof body.status_code === 'number' ? ` (status_code ${body.status_code})` : '';
+    const reason = typeof body.error === 'string' ? sanitizeServerText(body.error) : 'no result in the response';
+    this.logger.error(`${label} failed after the response started${code}: ${reason}. ${BILLING_NOTE}`);
+    // status stays the HTTP status (200); the body's status_code is in the message and on error.body.
+    throw new IdeogramAPIError(`${label} failed after the response started${code}: ${reason}. ${BILLING_NOTE}`, {
+      status: 200,
+      code: 'ESTREAMFAILED',
+      body: result,
+      possiblyBilled: true,
+    });
   }
 
   /** Throw when a required image input is missing. */
@@ -1654,6 +1686,7 @@ export class IdeogramAPI {
       timeoutMs: opts.timeoutMs ?? V2_TIMEOUT_MS,
       maxBodyBytes: opts.maxBodyBytes,
     });
+    this._assertNotStreamFailure(label, result);
     this._logV2Result(label, result);
     return result;
   }
@@ -1666,17 +1699,18 @@ export class IdeogramAPI {
   private async _remixV2(
     label: string,
     endpoint: string,
-    params: { prompt: string; image?: ImageInput; imageAssetIdentifier?: AssetIdentifier; dryRun?: boolean; timeoutMs?: number },
-    fields: Record<string, unknown>
+    params: { prompt: string; image?: ImageInput; imageAssetIdentifier?: AssetIdentifier | null; dryRun?: boolean; timeoutMs?: number },
+    fields: Record<string, unknown>,
+    assetAllowed = true
   ): Promise<V2GenerationResponse | PriceQuote> {
-    this._oneSource(params.image, params.imageAssetIdentifier, 'remix source');
+    this._oneSource(params.image, params.imageAssetIdentifier, 'remix source', assetAllowed);
     this.logger.info(`Remixing image with ${label}`);
     this.logger.debug(`Prompt: "${params.prompt}"`);
     const formData = buildFormData({
       prompt: params.prompt,
       image: params.image !== undefined && params.image !== null ? await this._loadImage(params.image) : undefined,
       // One part holding the object as JSON, like the other object fields.
-      image_asset_identifier: params.imageAssetIdentifier,
+      image_asset_identifier: params.imageAssetIdentifier ?? undefined,
       ...fields,
     });
     return this._postImageForm<V2GenerationResponse>(`${label} remix`, endpoint, formData, {
@@ -1697,9 +1731,9 @@ export class IdeogramAPI {
       // image_asset_identifiers (one object per part was rejected there, 2026-11-22).
       reference_image_asset_identifiers: ids && ids.length > 0 ? JSON.stringify(ids) : undefined,
       reference_images: await this._loadImages(params.referenceImages),
+      // No seed: the 4.5 / 4.6 remix endpoints have none (a negative seed priced fine, dry run 2026-12-15).
       image_weight: params.imageWeight,
       num_images: params.numImages,
-      seed: params.seed,
       size: params.size,
       quality: params.quality,
       enable_copyright_detection: params.enableCopyrightDetection,
@@ -1748,16 +1782,16 @@ export class IdeogramAPI {
   async remixV4(params: RemixV4Params & { dryRun?: false }): Promise<V2GenerationResponse>;
   async remixV4(params: RemixV4Params): Promise<V2GenerationResponse | PriceQuote>;
   async remixV4(params: RemixV4Params): Promise<V2GenerationResponse | PriceQuote> {
-    return this._remixV2('Ideogram 4.0', ENDPOINTS.REMIX_V4, { ...params, imageAssetIdentifier: undefined }, {
+    return this._remixV2('Ideogram 4.0', ENDPOINTS.REMIX_V4, params, {
+      // No seed: the endpoint has none (a negative seed priced fine, dry run 2026-12-15).
       image_weight: params.imageWeight,
       num_images: params.numImages,
-      seed: params.seed,
       resolution: params.resolution,
       rendering_speed: params.renderingSpeed,
       enable_copyright_detection: params.enableCopyrightDetection,
       async: params.async,
       webhook_url: params.webhookUrl,
-    });
+    }, false);
   }
 
   /**
@@ -1772,7 +1806,7 @@ export class IdeogramAPI {
   async remixAuto(params: RemixAutoParams & { dryRun?: false }): Promise<V2GenerationResponse>;
   async remixAuto(params: RemixAutoParams): Promise<V2GenerationResponse | PriceQuote>;
   async remixAuto(params: RemixAutoParams): Promise<V2GenerationResponse | PriceQuote> {
-    return this._remixV2('automatic model selection', ENDPOINTS.REMIX_AUTO, { ...params, imageAssetIdentifier: undefined }, {
+    return this._remixV2('automatic model selection', ENDPOINTS.REMIX_AUTO, params, {
       image_weight: params.imageWeight,
       negative_prompt: params.negativePrompt,
       resolution: params.resolution,
@@ -1788,7 +1822,7 @@ export class IdeogramAPI {
       enable_copyright_detection: params.enableCopyrightDetection,
       async: params.async,
       webhook_url: params.webhookUrl,
-    });
+    }, false);
   }
 
   /**
@@ -1802,7 +1836,7 @@ export class IdeogramAPI {
    * const { json_prompt } = await api.describeV4({ image: './photo.jpg', includeTags: true });
    */
   async describeV4(params: DescribeV4Params): Promise<DescribeV4Response> {
-    if ('dryRun' in params && Reflect.get(params, 'dryRun') !== undefined) {
+    if (Reflect.get(params, 'dryRun') === true) {
       throw new Error('describeV4() has no dry run: the endpoint ignores dry_run and bills the request');
     }
     this._requireImage(params.image, 'image');
@@ -1820,6 +1854,19 @@ export class IdeogramAPI {
       timeoutMs: params.timeoutMs ?? V2_TIMEOUT_MS,
       maxBodyBytes: BODY_LIMITS.describeV4,
     });
+    const prompt = (result as { json_prompt?: unknown }).json_prompt;
+    if (typeof prompt !== 'object' || prompt === null || Array.isArray(prompt)) {
+      // Every describe is billed; a body without json_prompt (a mid-stream failure, or a changed shape) is a billed failure.
+      const failure = result as { error?: unknown; status_code?: unknown };
+      const reason = typeof failure.error === 'string' ? sanitizeServerText(failure.error) : 'no json_prompt in the response';
+      this.logger.error(`Describe failed: ${reason}. ${BILLING_NOTE}`);
+      throw new IdeogramAPIError(`Describe failed: ${reason}. ${BILLING_NOTE}`, {
+        status: 200,
+        code: 'ESTREAMFAILED',
+        body: result,
+        possiblyBilled: true,
+      });
+    }
     this.logger.info(`Described image (description ${serverText(result.description_id)})`);
     return result;
   }
@@ -1830,15 +1877,17 @@ export class IdeogramAPI {
    *
    * A synchronous request that fails after the response started streaming
    * answers HTTP 200 with `{ error, status_code }`; this throws an
-   * IdeogramAPIError for it (possiblyBilled true, `status` = that status_code).
+   * IdeogramAPIError for it (possiblyBilled true, code 'ESTREAMFAILED'; `status` stays 200,
+   * the body's status_code is in the message and on `error.body`). Every synchronous
+   * image method added in 3.0, and edit(), applies the same check.
    *
    * @example
    * const res = await api.removeBackground({ image: './product.jpg' });
    */
   async removeBackground(params: RemoveBackgroundParams & { dryRun: true }): Promise<PriceQuote>;
-  async removeBackground(params: RemoveBackgroundParams & { dryRun?: false }): Promise<V2GenerationResponse>;
-  async removeBackground(params: RemoveBackgroundParams): Promise<V2GenerationResponse | PriceQuote>;
-  async removeBackground(params: RemoveBackgroundParams): Promise<V2GenerationResponse | PriceQuote> {
+  async removeBackground(params: RemoveBackgroundParams & { dryRun?: false }): Promise<RemoveBackgroundResponse>;
+  async removeBackground(params: RemoveBackgroundParams): Promise<RemoveBackgroundResponse | PriceQuote>;
+  async removeBackground(params: RemoveBackgroundParams): Promise<RemoveBackgroundResponse | PriceQuote> {
     this._requireImage(params.image, 'image');
     this.logger.info('Removing background');
     const formData = buildFormData({
@@ -1846,27 +1895,11 @@ export class IdeogramAPI {
       private: params.private,
       async: params.async,
     });
-    const result = await this._request<V2GenerationResponse | PriceQuote | { error?: unknown; status_code?: unknown }>({
-      method: 'POST',
-      endpoint: ENDPOINTS.REMOVE_BACKGROUND,
-      query: this._v2Query(params.dryRun),
-      form: formData,
-      timeoutMs: params.timeoutMs ?? V2_TIMEOUT_MS,
+    return this._postImageForm<RemoveBackgroundResponse>('Remove background', ENDPOINTS.REMOVE_BACKGROUND, formData, {
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
       maxBodyBytes: BODY_LIMITS.upscale,
     });
-    if (!isPriceQuote(result) && typeof (result as { generation_id?: unknown }).generation_id !== 'string') {
-      const failure = result as { error?: unknown; status_code?: unknown };
-      const status = typeof failure.status_code === 'number' ? failure.status_code : undefined;
-      const message = typeof failure.error === 'string' ? sanitizeServerText(failure.error) : 'no generation_id in the response';
-      this.logger.error(`Remove background failed mid-response${status ? ` (${status})` : ''}: ${message}. ${BILLING_NOTE}`);
-      throw new IdeogramAPIError(`Remove background failed${status ? ` (HTTP ${status})` : ''}: ${message}. ${BILLING_NOTE}`, {
-        status,
-        body: result,
-        possiblyBilled: true,
-      });
-    }
-    this._logV2Result('Remove background', result as V2GenerationResponse | PriceQuote);
-    return result as V2GenerationResponse | PriceQuote;
   }
 
   /**
@@ -2014,6 +2047,7 @@ export class IdeogramAPI {
       timeoutMs: params.timeoutMs ?? V2_TIMEOUT_MS,
       maxBodyBytes: BODY_LIMITS.upscale,
     });
+    this._assertNotStreamFailure(`${label} upscale`, result);
     if (!isPriceQuote(result) && result.data) {
       this.logger.info(`Upscaled to ${serverText(result.width)}x${serverText(result.height)}`);
     } else {
@@ -2177,7 +2211,7 @@ export class IdeogramAPI {
     this.logger.info('Vectorizing image with Ideogram Vector 1');
     const formData = buildFormData({
       image: params.image !== undefined && params.image !== null ? await this._loadImage(params.image) : undefined,
-      image_asset_identifier: params.imageAssetIdentifier,
+      image_asset_identifier: params.imageAssetIdentifier ?? undefined,
       mode: params.mode,
       shape_density: params.shapeDensity,
       color_variety: params.colorVariety,
@@ -2250,6 +2284,10 @@ export class IdeogramAPI {
    * `frames` (up to 10) set the timeline: the first opens, the last of two or
    * more closes. `referenceImages` (up to 10) are addressed as [Image1], ...
    *
+   * Not mapped: the endpoint's description also mentions reference videos
+   * ([Video1]) and stored assets by identifier, but its request schema (2026-12-15)
+   * defines no field for either, so there is nothing to send them in.
+   *
    * @example
    * const ack = await api.kling4({ prompt: '[Image1] walks to the camera', referenceImages: ['./hero.png'], duration: 5 });
    */
@@ -2296,7 +2334,8 @@ export class IdeogramAPI {
         duration: params.duration,
         generate_audio: params.generateAudio,
         shot_type: params.shotType,
-        // A JSON number: the API rejects "0.4" ("is not of type 'number'", dry run 2026-12-15).
+        // A JSON number on this JSON endpoint: it rejects the string "0.4" ("is not of type 'number'",
+        // dry run 2026-12-15). The multipart image-to-video endpoint takes it as text ("0.3" priced the same day).
         cfg_scale: params.cfgScale,
         webhook_url: params.webhookUrl,
       }),
@@ -2322,7 +2361,7 @@ export class IdeogramAPI {
     const formData = buildFormData({
       prompt: params.prompt,
       image: await this._loadImage(params.image),
-      end_image: params.endImage !== undefined ? await this._loadImage(params.endImage) : undefined,
+      end_image: params.endImage != null ? await this._loadImage(params.endImage) : undefined,
       negative_prompt: params.negativePrompt,
       duration: params.duration,
       generate_audio: params.generateAudio,
@@ -2381,7 +2420,7 @@ export class IdeogramAPI {
     const formData = buildFormData({
       prompt: params.prompt,
       image: await this._loadImage(params.image),
-      end_image: params.endImage !== undefined ? await this._loadImage(params.endImage) : undefined,
+      end_image: params.endImage != null ? await this._loadImage(params.endImage) : undefined,
       aspect_ratio: params.aspectRatio,
       resolution: params.resolution,
       duration: params.duration,
@@ -2851,6 +2890,9 @@ export type {
   NanoBanana2AspectRatio,
   ReframeNanoBanana2Params,
   ReframeNanoBanana2Response,
+  EditResponse,
+  RemoveBackgroundResponse,
+  RemovedBackgroundImage,
   UpscaleNanoBananaProParams,
   UpscaleTopazBloom2Params,
   UpscaleTopazRedefineParams,
