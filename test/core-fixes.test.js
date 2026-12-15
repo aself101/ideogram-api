@@ -483,8 +483,20 @@ describe('item 5c: v1 numImages', () => {
     expect(bodies).toEqual(['1', '8']);
   });
 
+  // edit left this table in 3.0: it is a v2 command (inpaint), refused by validateV2Params below.
+  it('the edit command (v2 inpaint since 3.0) refuses --num-images 0 and 9', async () => {
+    writeFileSync(join(work, 'in.png'), SQUARE_PNG);
+    const img = join(work, 'in.png');
+    for (const n of ['0', '9']) {
+      errors.length = 0;
+      const res = await run('edit', '-p', 'a red fox', '-i', img, '-m', img, '--num-images', n);
+      expect(res.exit).toBe(1);
+      expect(err()).toContain('numImages must be an integer between 1 and 8');
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it.each([
-    ['edit', ['-p', 'a red fox', '-i', 'in.png', '-m', 'in.png']],
     ['remix', ['-p', 'a red fox', '-i', 'in.png']],
     ['reframe', ['-i', 'in.png', '-r', '1024x1024']],
     ['replace-background', ['-p', 'a red fox', '-i', 'in.png']],

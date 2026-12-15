@@ -111,12 +111,13 @@ function expectResultsSaved(dir, name, operation) {
 }
 
 describe('edit', () => {
-  it('posts image + mask to ideogram-v3/edit with mapped options and saves the result', async () => {
+  // Since 3.0 the edit command runs the v2 inpaint endpoint (v1 /ideogram-v3/edit was deprecated 2026-04-29).
+  it('posts image + mask to v2 inpaint, lowercasing 2.x values, and saves the result', async () => {
     const img = join(outDir, 'in.png');
     const mask = join(outDir, 'mask.png');
-    writeFileSync(img, PNG);
-    writeFileSync(mask, PNG);
-    route(genBody('edit'), { [`${CDN}/edit.png`]: PNG });
+    writeFileSync(img, SQUARE_PNG);
+    writeFileSync(mask, SQUARE_PNG);
+    route({ generation_id: 'gen_edit', seed: 9, ...genBody('edit') }, { [`${CDN}/edit.png`]: PNG });
 
     const res = await run(
       'edit', '-p', 'add a hat', '-i', img, '-m', mask,
@@ -126,31 +127,31 @@ describe('edit', () => {
     expect([res, err()]).toEqual([{}, '']);
 
     const c = sent();
-    expect(c.url.pathname).toBe('/v1/ideogram-v3/edit');
+    expect(c.url.pathname).toBe('/v2/image/inpaint/ideogram-3');
     expect(c.method).toBe('POST');
     expect(formFields(c, 'prompt')).toEqual(['add a hat']);
     expect(fileParts(c, 'image')).toHaveLength(1);
     expect(fileParts(c, 'mask')).toHaveLength(1);
-    expect(formFields(c, 'magic_prompt')).toEqual(['OFF']);
+    expect(formFields(c, 'magic_prompt')).toEqual(['off']);
     expect(formFields(c, 'num_images')).toEqual(['2']);
     expect(formFields(c, 'seed')).toEqual(['77']);
-    expect(formFields(c, 'rendering_speed')).toEqual(['TURBO']);
-    expect(formFields(c, 'style_type')).toEqual(['REALISTIC']);
-    expect(formFields(c, 'style_preset')).toEqual(['OIL_PAINTING']);
-    expect(out()).toContain('Generated 1 image(s) successfully');
-    expectResultsSaved('edit-v3', 'edit', 'edit-v3');
+    expect(formFields(c, 'rendering_speed')).toEqual(['turbo']);
+    expect(formFields(c, 'style_type')).toEqual(['realistic']);
+    expect(formFields(c, 'style_preset')).toEqual(['oil_painting']);
+    const names = sub('inpaint-v3');
+    expect(readFileSync(join(outDir, 'inpaint-v3', names.find((n) => n.endsWith('.png'))))).toEqual(PNG);
   });
 
-  it('defaults: magic_prompt AUTO, num_images 1, rendering_speed DEFAULT, no seed', async () => {
+  it('sends no defaults of its own, and --dry-run prices without saving', async () => {
     const img = join(outDir, 'in.png');
-    writeFileSync(img, PNG);
-    route(genBody('edit'), { [`${CDN}/edit.png`]: PNG });
-    await run('edit', '-p', 'x', '-i', img, '-m', img);
+    writeFileSync(img, SQUARE_PNG);
+    route({ object: 'price_quote', billing_identifier: 'ideogram_v3_inpaint', quantity: 1, usd_micros: 30000, credit_millis: 3000, qualifier: 'exact' });
+    const res = await run('edit', '-p', 'x', '-i', img, '-m', img, '--dry-run');
+    expect(res).toEqual({});
     const c = sent();
-    expect(formFields(c, 'magic_prompt')).toEqual(['AUTO']);
-    expect(formFields(c, 'num_images')).toEqual(['1']);
-    expect(formFields(c, 'rendering_speed')).toEqual(['DEFAULT']);
-    expect(formNames(c)).not.toContain('seed');
+    expect(c.url.search).toBe('?dry_run=true');
+    expect(formNames(c)).toEqual(['prompt', 'image', 'mask']);
+    expect(out()).toContain('$0.0300');
   });
 
   it('a missing mask file exits 1 before any API call', async () => {

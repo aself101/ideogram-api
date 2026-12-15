@@ -37,7 +37,8 @@ beforeEach(() => {
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
 describe('edit', () => {
-  it('posts image and mask as files with every option as a field', async () => {
+  // Since 3.0 edit() posts to the v2 inpaint endpoint (v1 /ideogram-v3/edit was deprecated 2026-04-29).
+  it('posts to v2 inpaint and sends the 2.x uppercase values lowercase', async () => {
     const res = await api.edit({
       prompt: 'add a hat',
       image: SQUARE,
@@ -48,33 +49,70 @@ describe('edit', () => {
       renderingSpeed: 'TURBO',
       styleType: 'DESIGN',
       stylePreset: 'ART_DECO',
-      colorPalette: PALETTE,
       styleCodes: ['AAAAAAAA', 'BBBBBBBB'],
     });
     expect(res).toEqual(RESPONSE);
     const cfg = sentConfig();
-    expect(cfg.url).toBe(`https://api.ideogram.ai${ENDPOINTS.EDIT_V3}`);
+    expect(cfg.url).toBe('https://api.ideogram.ai/v2/image/inpaint/ideogram-3');
+    expect(cfg.url).toBe(`https://api.ideogram.ai${ENDPOINTS.INPAINT_V3}`);
     expect(cfg.method).toBe('POST');
     expect(fileParts(cfg, 'image')).toHaveLength(1);
     expect(fileParts(cfg, 'mask')).toHaveLength(1);
     expect(formFields(cfg, 'prompt')).toEqual(['add a hat']);
-    expect(formFields(cfg, 'magic_prompt')).toEqual(['OFF']);
+    // v2 answers 400 to 'AUTO' ("'AUTO' is not one of ['auto', 'on', 'off']", dry run 2026-12-15).
+    expect(formFields(cfg, 'magic_prompt')).toEqual(['off']);
     expect(formFields(cfg, 'num_images')).toEqual(['3']);
     expect(formFields(cfg, 'seed')).toEqual(['9']);
-    expect(formFields(cfg, 'rendering_speed')).toEqual(['TURBO']);
-    expect(formFields(cfg, 'style_type')).toEqual(['DESIGN']);
-    expect(formFields(cfg, 'style_preset')).toEqual(['ART_DECO']);
-    expect(formFields(cfg, 'color_palette')).toEqual([JSON.stringify(PALETTE)]);
+    expect(formFields(cfg, 'rendering_speed')).toEqual(['turbo']);
+    expect(formFields(cfg, 'style_type')).toEqual(['design']);
+    expect(formFields(cfg, 'style_preset')).toEqual(['art_deco']);
     expect(formFields(cfg, 'style_codes')).toEqual(['AAAAAAAA', 'BBBBBBBB']);
+    expect(formNames(cfg)).not.toContain('color_palette');
   });
 
-  it('defaults magic prompt AUTO, one image, DEFAULT speed, and omits unset fields', async () => {
+  it('sends only what the caller set (the API applies its own defaults)', async () => {
     await api.edit({ prompt: 'p', image: SQUARE, mask: SQUARE });
     const cfg = sentConfig();
-    expect(formFields(cfg, 'magic_prompt')).toEqual(['AUTO']);
-    expect(formFields(cfg, 'num_images')).toEqual(['1']);
-    expect(formFields(cfg, 'rendering_speed')).toEqual(['DEFAULT']);
-    expect(formNames(cfg)).toEqual(['prompt', 'image', 'mask', 'magic_prompt', 'num_images', 'rendering_speed']);
+    expect(formNames(cfg)).toEqual(['prompt', 'image', 'mask']);
+  });
+
+  it('sends the v2-only options: style references, copyright detection, async, webhook', async () => {
+    await api.edit({
+      prompt: 'p',
+      image: SQUARE,
+      mask: SQUARE,
+      styleReferenceImages: [SQUARE, SQUARE],
+      enableCopyrightDetection: true,
+      async: true,
+      webhookUrl: 'https://example.com/hook',
+    });
+    const cfg = sentConfig();
+    expect(fileParts(cfg, 'style_reference_images')).toHaveLength(2);
+    expect(formFields(cfg, 'enable_copyright_detection')).toEqual(['true']);
+    expect(formFields(cfg, 'async')).toEqual(['true']);
+    expect(formFields(cfg, 'webhook_url')).toEqual(['https://example.com/hook']);
+  });
+
+  it('dryRun adds ?dry_run=true and returns the quote', async () => {
+    const quote = { object: 'price_quote', billing_identifier: 'ideogram_v3_inpaint', quantity: 1, usd_micros: 30000, credit_millis: 3000, qualifier: 'exact' };
+    fetchMock.mockReturnValue(ok(quote));
+    await expect(api.edit({ prompt: 'p', image: SQUARE, mask: SQUARE, dryRun: true })).resolves.toEqual(quote);
+    expect(sentConfig().url).toBe('https://api.ideogram.ai/v2/image/inpaint/ideogram-3?dry_run=true');
+  });
+
+  it('refuses colorPalette and FLASH, which v2 inpaint has no equivalent for, before any request', async () => {
+    await expect(api.edit({ prompt: 'p', image: SQUARE, mask: SQUARE, colorPalette: PALETTE })).rejects.toThrow(
+      /takes no color palette/
+    );
+    await expect(api.edit({ prompt: 'p', image: SQUARE, mask: SQUARE, renderingSpeed: 'FLASH' })).rejects.toThrow(
+      /'FLASH' is not available/
+    );
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing mask by name before any request', async () => {
+    await expect(api.edit({ prompt: 'p', image: SQUARE })).rejects.toThrow(/^mask is required/);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('loads image and mask from file paths', async () => {

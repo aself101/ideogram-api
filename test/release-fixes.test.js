@@ -379,8 +379,9 @@ describe('item 5: small code fixes', () => {
   });
 
   it('V2_OPERATION_KEYS is the list the validator and the type are built from', () => {
-    expect(V2_OPERATION_KEYS).toHaveLength(16);
-    expect(new Set(V2_OPERATION_KEYS).size).toBe(16);
+    // 16 through 2.0; 27 added in 3.0 (2026-12-15).
+    expect(V2_OPERATION_KEYS).toHaveLength(43);
+    expect(new Set(V2_OPERATION_KEYS).size).toBe(43);
   });
 
   it('BILLING_NOTE is the exact trailing sentence of a possibly-billed message', async () => {

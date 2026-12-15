@@ -73,6 +73,24 @@ import {
   MINIMAX_H3_PROMPT_EXPANSION_MODES,
   SEEDANCE_25_ASPECT_RATIOS,
   SEEDANCE_25_RESOLUTIONS,
+  V2_STYLE_TYPES,
+  REMIX_QUALITIES,
+  REMIX_V46_SIZES,
+  REMIX_AUTO_RESOLUTION_TIERS,
+  NANO_BANANA_PRO_RESOLUTION_TIERS,
+  TOPAZ_SUBJECT_DETECTION,
+  TOPAZ_WONDER_3_5_STRENGTHS,
+  TOPAZ_WONDER_4_UPSCALE_FACTORS,
+  VECTORIZE_MODES,
+  GPT_SVG_QUALITIES,
+  GPT_SVG_THINKING_LEVELS,
+  NANO_BANANA_2_REFRAME_ASPECT_RATIOS,
+  KLING_4_ASPECT_RATIOS,
+  KLING_4_RESOLUTIONS,
+  KLING_3_ASPECT_RATIOS,
+  KLING_3_SHOT_TYPES,
+  SEEDANCE_2_ASPECT_RATIOS,
+  SEEDANCE_2_RESOLUTIONS,
 } from './config.js';
 import {
   saveImage,
@@ -90,12 +108,14 @@ import {
   executeV2,
   executeAsyncV2,
   executeGetGeneration,
+  executeDescribeV4,
   describeError,
   reportCommandError,
   fetchImage,
   parseIntOption,
 } from './cli-v2.js';
 import type { GlobalOptions, V2CliOptions } from './cli-v2.js';
+import type { V2OperationKey as V2OperationKeyLocal } from './config.js';
 
 // ES modules __dirname equivalent
 const __filename = fileURLToPath(import.meta.url);
@@ -139,21 +159,6 @@ interface GenerateOptions {
   numImages?: string;
   seed?: string;
   colorPalette?: string;
-  styleType?: string;
-  stylePreset?: string;
-}
-
-/**
- * Edit command options interface.
- */
-interface EditOptions {
-  prompt: string;
-  image: string;
-  mask: string;
-  magicPrompt?: string;
-  numImages?: string;
-  seed?: string;
-  renderingSpeed?: string;
   styleType?: string;
   stylePreset?: string;
 }
@@ -555,23 +560,6 @@ export function createProgram(): Command {
       await executeGenerate(options, program.opts() as GlobalOptions);
     });
 
-  // EDIT command
-  program
-    .command('edit')
-    .description('Edit image with mask using Ideogram 3.0')
-    .requiredOption('-p, --prompt <text>', 'Editing prompt (required)')
-    .requiredOption('-i, --image <path>', 'Input image path (required)')
-    .requiredOption('-m, --mask <path>', 'Mask image path (required)')
-    .option('--magic-prompt <option>', 'Magic prompt (AUTO, ON, OFF)', 'AUTO')
-    .option('-n, --num-images <number>', 'Number of images (1-8)', '1')
-    .option('--seed <number>', 'Random seed')
-    .option('--rendering-speed <speed>', 'Rendering speed', 'DEFAULT')
-    .option('--style-type <type>', 'Style type')
-    .option('--style-preset <preset>', 'Style preset name')
-    .action(async (options: EditOptions) => {
-      await executeEdit(options, program.opts() as GlobalOptions);
-    });
-
   // REMIX command
   program
     .command('remix')
@@ -653,11 +641,12 @@ export function createProgram(): Command {
   /**
    * Add the options every v2 generation command shares.
    */
-  function addV2CommonOptions(cmd: Command, { delivery = true } = {}): Command {
+  function addV2CommonOptions(cmd: Command, { delivery = true, magic = true } = {}): Command {
     cmd
       .option('-n, --num-images <number>', 'Number of images (1-8)')
-      .option('--seed <number>', 'Random seed (0-2147483647)')
-      .option('--magic-prompt <mode>', 'Magic prompt (auto, on, off)')
+      .option('--seed <number>', 'Random seed (0-2147483647)');
+    if (magic) cmd.option('--magic-prompt <mode>', 'Magic prompt (auto, on, off)');
+    cmd
       .option('--dry-run', 'Price the request without running it (the library checks that a price quote came back)')
       .option('--async', 'Return a generation_id immediately instead of waiting')
       .option('--wait', 'With --async: poll until done, then download')
@@ -772,6 +761,220 @@ export function createProgram(): Command {
     ).action(async (options: V2CliOptions) => {
       await executeV2(op, options, program.opts() as GlobalOptions);
     });
+  }
+
+
+  // ==================== v2 COMMANDS added 2026-12-15 (3.0) ====================
+
+  // EDIT command: Ideogram 3.0 inpaint on v2 since 3.0 (the v1 edit endpoint was deprecated 2026-04-29)
+  addV2CommonOptions(
+    program
+      .command('edit')
+      .description('Edit (inpaint) the masked region of an image with Ideogram 3.0')
+      .requiredOption('-p, --prompt <text>', 'Editing prompt (required)')
+      .requiredOption('-i, --image <path>', 'Input image path (required, max 25MB)')
+      .requiredOption('-m, --mask <path>', 'Mask, same size as the image: black = repaint (required)')
+      .option('--rendering-speed <speed>', `Rendering speed (${V4_RENDERING_SPEEDS.join(', ')}; uppercase accepted)`)
+      .option('--style-type <type>', `Style type (${V2_STYLE_TYPES.join(', ')}; uppercase accepted)`)
+      .option('--style-preset <preset>', 'Style preset name (see list-style-presets; either case)')
+      .option('--style-codes <codes...>', '8-character hexadecimal style codes')
+      .option('--style-reference-images <paths...>', 'Style reference images (max 10)')
+  ).action(async (options: V2CliOptions) => {
+    await executeV2('inpaint-v3', options, program.opts() as GlobalOptions);
+  });
+
+  // REMIX-V46 / REMIX-V45 commands (identical fields; 4.6 adds source_4k and free exact sizes)
+  for (const [name, op, model, sizes] of [
+    ['remix-v46', 'remix-v46', '4.6', `${REMIX_V46_SIZES.join(', ')}, or WIDTHxHEIGHT`],
+    ['remix-v45', 'remix-v45', '4.5', 'source, or a 4.5 size (see list-v4-resolutions)'],
+  ] as const) {
+    addV2CommonOptions(
+      program
+        .command(name)
+        .description(`Remix an image with Ideogram ${model}, optionally bringing in up to 4 references`)
+        .requiredOption('-p, --prompt <text>', 'Remix instruction (required)')
+        .option('-i, --image <path>', 'Image to transform (or --image-asset)')
+        .option('--image-asset <spec>', `Existing asset as the source: TYPE:ID or TYPE:ID:COLLECTION (types: ${ASSET_TYPES.join(', ')})`)
+        .option('--reference-images <paths...>', 'Reference images (max 4)')
+        .option('--reference-asset <specs...>', 'Existing assets as references (max 4; not with --reference-images)')
+        .option('--image-weight <1-100>', 'How closely to follow the source; not with a size of another aspect ratio')
+        .option('--size <size>', `Output size: ${sizes}`)
+        .option('--quality <q>', `Quality (${REMIX_QUALITIES.join(', ')})`),
+      { magic: false }
+    ).action(async (options: V2CliOptions) => {
+      await executeV2(op, options, program.opts() as GlobalOptions);
+    });
+  }
+
+  // REMIX-V4 command
+  addV2CommonOptions(
+    program
+      .command('remix-v4')
+      .description('Remix an image with Ideogram 4.0')
+      .requiredOption('-p, --prompt <text>', 'Remix instruction (required)')
+      .requiredOption('-i, --image <path>', 'Image to transform (required, max 50MB)')
+      .option('--image-weight <1-100>', 'How closely to follow the source')
+      .option('-r, --resolution <size>', 'Resolution (see list-v4-resolutions); omit to keep the source shape')
+      .option('--rendering-speed <speed>', `Rendering speed (${V4_RENDERING_SPEEDS.join(', ')})`),
+    { magic: false }
+  ).action(async (options: V2CliOptions) => {
+    await executeV2('remix-v4', options, program.opts() as GlobalOptions);
+  });
+
+  // REMIX-AUTO command
+  addV2CommonOptions(
+    program
+      .command('remix-auto')
+      .description('Remix an image with the model Ideogram picks')
+      .requiredOption('-p, --prompt <text>', 'Remix prompt (required)')
+      .requiredOption('-i, --image <path>', 'Image to remix (required, max 50MB)')
+      .option('--image-weight <1-100>', 'How closely to follow the source')
+      .option('--negative-prompt <text>', 'What to exclude')
+      .option('-a, --aspect-ratio <ratio>', 'Aspect ratio (auto, or e.g. 16x9); not with --resolution')
+      .option('-r, --resolution <size>', 'Resolution WIDTHxHEIGHT; not with --aspect-ratio')
+      .option('--resolution-tier <tier>', `Resolution tier (${REMIX_AUTO_RESOLUTION_TIERS.join(', ')}); style options need 1k`)
+      .option('--style-type <type>', `Style type (${AUTO_STYLE_TYPES.join(', ')})`)
+      .option('--style-preset <preset>', 'Style preset name, lowercase (see list-style-presets)')
+      .option('--style-codes <codes...>', '8-character hexadecimal style codes')
+      .option('--color-palette <palette>', `Preset (${V2_COLOR_PALETTE_PRESETS.join(', ')}) or JSON {"members":[...]}`)
+  ).action(async (options: V2CliOptions) => {
+    await executeV2('remix-auto', options, program.opts() as GlobalOptions);
+  });
+
+  // DESCRIBE-V4 command
+  program
+    .command('describe-v4')
+    .description('Describe an image as a structured Ideogram 4.0 JSON prompt (billed; no dry run)')
+    .requiredOption('-i, --image <path>', 'Image to describe (required, max 10MB)')
+    .option('--no-bbox', 'Leave out bounding boxes')
+    .option('--style-descriptions', 'Include a free-form style description')
+    .option('--tags', 'Include free-form tags')
+    .option('--timeout <ms>', 'Request timeout (ms)')
+    .action(async (options: V2CliOptions) => {
+      await executeDescribeV4(options, program.opts() as GlobalOptions);
+    });
+
+  // REMOVE-BACKGROUND command
+  program
+    .command('remove-background')
+    .description('Remove the background; returns a transparent PNG')
+    .requiredOption('-i, --image <path>', 'Input image (required, max 25MB)')
+    .option('--private', 'Keep the result out of the public gallery')
+    .option('--dry-run', 'Price the request without running it')
+    .option('--async', 'Return a generation_id immediately instead of waiting')
+    .option('--wait', 'With --async: poll until done, then download')
+    .option('--poll-interval <ms>', 'Poll interval for --wait (ms)', '2000')
+    .option('--timeout <ms>', 'Request timeout (ms)')
+    .action(async (options: V2CliOptions) => {
+      await executeV2('remove-background', options, program.opts() as GlobalOptions);
+    });
+
+  // UPSCALE-<MODEL> commands
+  const factorHelp = `Enlargement (${UPSCALE_FACTORS.join(', ')}; default x2)`;
+  const faceOptions = (cmd: Command) =>
+    cmd
+      .option('--sharpen <0-1>', 'Edge sharpening; omit to let the model choose')
+      .option('--denoise <0-1>', 'Noise reduction; omit to let the model choose')
+      .option('--face-enhancement', 'Recover faces (needs --face-enhancement-strength and --face-enhancement-creativity)')
+      .option('--face-enhancement-strength <0-1>', 'Face recovery strength')
+      .option('--face-enhancement-creativity <0-1>', 'Face recovery creativity')
+      .option('--subject-detection <where>', `Where enhancements apply (${TOPAZ_SUBJECT_DETECTION.join(', ')})`);
+  const UPSCALE_COMMANDS: Array<{ name: string; op: V2OperationKeyLocal; describe: string; add: (c: Command) => Command }> = [
+    {
+      name: 'upscale-nano-banana-pro',
+      op: 'upscale-nano-banana-pro',
+      describe: 'Upscale by regenerating at a higher tier with Nano Banana Pro',
+      add: (c) =>
+        c
+          .option('-p, --prompt <text>', 'Optional guidance (max 2,000 characters)')
+          .option('--resolution-tier <tier>', `Tier (${NANO_BANANA_PRO_RESOLUTION_TIERS.join(', ')}; default 2K)`),
+    },
+    {
+      name: 'upscale-topaz-bloom-2',
+      op: 'upscale-topaz-bloom-2',
+      describe: 'Creative upscale with Topaz Bloom 2',
+      add: (c) =>
+        c
+          .option('--upscale-factor <factor>', factorHelp)
+          .option('-p, --prompt <text>', 'Optional guidance (max 1,024 characters)')
+          .option('--creativity <1-9>', '1 faithful to 9 creative (default 3)')
+          .option('--no-color-preservation', 'Let the model adjust colors')
+          .option('--seed <number>', 'Random seed (0-2147483647)'),
+    },
+    {
+      name: 'upscale-topaz-redefine',
+      op: 'upscale-topaz-redefine',
+      describe: 'Creative upscale with Topaz Redefine',
+      add: (c) =>
+        faceOptions(
+          c
+            .option('--upscale-factor <factor>', factorHelp)
+            .option('-p, --prompt <text>', 'Optional guidance (max 1,024 characters)')
+            .option('--autoprompt', 'Let the model describe the image (ignores --prompt)')
+            .option('--creativity <1-9>', '1 faithful to 9 creative (default 3)')
+            .option('--texture <1-5>', 'Fine texture added (default 1)')
+            .option('--detail', 'Apply a detail adjustment after rendering')
+            .option('--detail-strength <0-10>', 'Detail adjustment intensity')
+            .option('--seed <number>', 'Random seed (0-2147483647)')
+        ),
+    },
+    {
+      name: 'upscale-topaz-standard-2',
+      op: 'upscale-topaz-standard-2',
+      describe: 'Upscale with Topaz Standard V2 (no prompt)',
+      add: (c) =>
+        faceOptions(
+          c
+            .option('--upscale-factor <factor>', factorHelp)
+            .option('--strength <0.01-1>', 'Overall intensity; omit to let the model choose')
+            .option('--fix-compression <0-1>', 'Compression artifact removal')
+        ),
+    },
+    {
+      name: 'upscale-topaz-text-refine',
+      op: 'upscale-topaz-text-refine',
+      describe: 'Upscale with Topaz Text Refine (no prompt)',
+      add: (c) =>
+        faceOptions(
+          c
+            .option('--upscale-factor <factor>', factorHelp)
+            .option('--strength <0.01-1>', 'Overall intensity; omit to let the model choose')
+            .option('--fix-compression <0-1>', 'Compression artifact removal')
+        ),
+    },
+    {
+      name: 'upscale-topaz-wonder-3-5',
+      op: 'upscale-topaz-wonder-3-5',
+      describe: 'Upscale with Topaz Wonder 3.5',
+      add: (c) =>
+        c
+          .option('--upscale-factor <factor>', factorHelp)
+          .option('--enhancement-strength <s>', `Detail reconstruction (${TOPAZ_WONDER_3_5_STRENGTHS.join(', ')}; default high)`)
+          .option('--seed <number>', 'Random seed (0-2147483647)'),
+    },
+    {
+      name: 'upscale-topaz-wonder-4',
+      op: 'upscale-topaz-wonder-4',
+      describe: 'Restore and upscale in one pass with Topaz Wonder 4 (output <= 100 megapixels)',
+      add: (c) => c.option('--upscale-factor <factor>', `Enlargement (${TOPAZ_WONDER_4_UPSCALE_FACTORS.join(', ')}; default x2)`),
+    },
+  ];
+  for (const u of UPSCALE_COMMANDS) {
+    u.add(
+      program
+        .command(u.name)
+        .description(u.describe)
+        .requiredOption('-i, --image <path>', 'Input image path (required, max 50MB)')
+    )
+      .option('--dry-run', 'Price the request without running it')
+      .option('--async', 'Return a generation_id immediately instead of waiting')
+      .option('--wait', 'With --async: poll until done, then download')
+      .option('--poll-interval <ms>', 'Poll interval for --wait (ms)', '2000')
+      .option('--webhook-url <url>', 'HTTPS URL Ideogram POSTs the finished result to')
+      .option('--timeout <ms>', 'Request timeout (ms)')
+      .action(async (options: V2CliOptions) => {
+        await executeV2(u.op, options, program.opts() as GlobalOptions);
+      });
   }
 
   // ==================== v2 ALWAYS-ASYNC COMMANDS (SVG, video) ====================
@@ -903,6 +1106,173 @@ export function createProgram(): Command {
     }
     addAsyncOptions(cmd).action(async (options: V2CliOptions) => {
       await executeAsyncV2(v.op, options, program.opts() as GlobalOptions);
+    });
+  }
+
+
+  // ---- always-async commands added 2026-12-15 (3.0) ----
+  /** Async options without --webhook-url, for endpoints that take none. */
+  function addAsyncOptionsNoWebhook(cmd: Command): Command {
+    return cmd
+      .option('--dry-run', 'Price the request without running it (the library checks that a price quote came back)')
+      .option('--wait', 'Poll until done, then download the results')
+      .option('--poll-interval <ms>', 'Poll interval for --wait (ms)', '5000')
+      .option('--wait-timeout <ms>', 'Give up waiting after this many ms (the job keeps running)', '1800000')
+      .option('--timeout <ms>', 'Request timeout for the upload (ms)');
+  }
+
+  addAsyncOptionsNoWebhook(
+    program
+      .command('remove-object')
+      .description('Remove a masked object from an image')
+      .requiredOption('-i, --image <path>', 'Input image (required, max 50MB)')
+      .requiredOption('-m, --mask <path>', 'Mask, same size: WHITE = remove (the opposite of edit) (required)')
+      .option('--seed <number>', 'Random seed (0-2147483647)')
+  ).action(async (options: V2CliOptions) => {
+    await executeAsyncV2('remove-object', options, program.opts() as GlobalOptions);
+  });
+
+  addAsyncOptions(
+    program
+      .command('replace-background-v45')
+      .description('Rebuild the background as the setting in a reference photo (Ideogram 4.5)')
+      .requiredOption('-i, --image <path>', 'Source image; its people are kept (required, max 50MB)')
+      .requiredOption('--background-reference <path>', 'Photo of the setting to match; its people are not copied (required)')
+      .option('-n, --num-images <number>', 'Number of images (1-4)')
+      .option('--private', 'Keep results private (the default)')
+  ).action(async (options: V2CliOptions) => {
+    await executeAsyncV2('replace-background-v45', options, program.opts() as GlobalOptions);
+  });
+
+  addAsyncOptions(
+    program
+      .command('replace-background-gpt')
+      .description('Replace the background from a prompt with GPT Image 2 (no mask)')
+      .requiredOption('-p, --prompt <text>', 'The new background (max 4,000 characters) (required)')
+      .requiredOption('-i, --image <path>', 'Source image (required; sides multiples of 16, 655,360-8,294,400 pixels)')
+      .option('--quality <q>', `Quality (${REMIX_QUALITIES.join(', ')})`)
+      .option('-n, --num-images <number>', 'Number of images (1-8)')
+      .option('--private', 'Keep results private')
+  ).action(async (options: V2CliOptions) => {
+    await executeAsyncV2('replace-background-gpt-image-2', options, program.opts() as GlobalOptions);
+  });
+
+  addAsyncOptionsNoWebhook(
+    program
+      .command('reframe-nano-banana')
+      .description('Expand an image to a new aspect ratio with Nano Banana 2')
+      .requiredOption('-i, --image <path>', 'Image to expand (required, max 50MB)')
+      .requiredOption('-a, --aspect-ratio <ratio>', `Aspect ratio, W:H (${NANO_BANANA_2_REFRAME_ASPECT_RATIOS.join(', ')}) (required)`)
+      .option('-n, --num-images <number>', 'Number of images (1-4)')
+  ).action(async (options: V2CliOptions) => {
+    await executeAsyncV2('reframe-nano-banana-2', options, program.opts() as GlobalOptions);
+  });
+
+  addAsyncOptions(
+    program
+      .command('vectorize')
+      .description('Convert an image to SVG with Ideogram Vector 1')
+      .option('-i, --image <path>', 'Image to convert (max 50MB), or --image-asset')
+      .option('--image-asset <spec>', `Existing asset: TYPE:ID or TYPE:ID:COLLECTION (types: ${ASSET_TYPES.join(', ')})`)
+      .option('--mode <mode>', `Detail (${VECTORIZE_MODES.join(', ')}; default auto)`)
+      .option('--shape-density <1-16>', 'Shape detail level, fractions allowed (default 14)')
+      .option('--color-variety <1-8>', 'Color variety level, fractions allowed (default 7)')
+      .option('--no-gradient', 'Fill every shape with one flat color')
+      .option('--private', 'Keep outputs private (the default)')
+      .option('--target-collection <id>', 'Writable destination collection ID')
+  ).action(async (options: V2CliOptions) => {
+    await executeAsyncV2('vectorize', options, program.opts() as GlobalOptions);
+  });
+
+  for (const [name, op, model] of [
+    ['generate-svg-flare', 'generate-svg-gpt-image-2-6-flare', 'GPT Image 2.6 Flare'],
+    ['generate-svg-sunburst', 'generate-svg-gpt-image-2-6-sunburst', 'GPT Image 2.6 Sunburst'],
+  ] as const) {
+    addAsyncOptions(
+      program
+        .command(name)
+        .description(`Generate SVG artwork from a prompt with ${model} (text only)`)
+        .requiredOption('-p, --prompt <text>', 'Prompt (max 9,500 characters) (required)')
+        .option('-a, --aspect-ratio <ratio>', "auto (default) or W:H such as 16:9, at most 3:1")
+        .option('--quality <q>', `Rendering effort (${GPT_SVG_QUALITIES.join(', ')})`)
+        .option('--thinking-level <level>', `Planning effort (${GPT_SVG_THINKING_LEVELS.join(', ')})`)
+        .option('-n, --num-images <number>', 'Number of SVGs (1-8)')
+        .option('--seed <number>', 'Random seed (0-2147483647)')
+        .option('--private', 'Keep outputs private (the default)')
+        .option('--target-collection <id>', 'Writable destination collection ID')
+    ).action(async (options: V2CliOptions) => {
+      await executeAsyncV2(op, options, program.opts() as GlobalOptions);
+    });
+  }
+
+  addAsyncOptions(
+    program
+      .command('kling-video')
+      .description('Generate a video with Kling 4.0 (3-30s, up to 1080p)')
+      .requiredOption('-p, --prompt <text>', 'Prompt (max 11,000 characters); refer to references as [Image1] (required)')
+      .option('--frames <paths...>', 'Up to 10 images in timeline order: the first opens, the last closes')
+      .option('--reference-images <paths...>', 'Up to 10 reference images, in prompt order')
+      .option('-a, --aspect-ratio <ratio>', `Aspect ratio (${KLING_4_ASPECT_RATIOS.join(', ')})`)
+      .option('-r, --resolution <tier>', `Resolution (${KLING_4_RESOLUTIONS.join(', ')}; default 1080p)`)
+      .option('-d, --duration <seconds>', 'Length in seconds (3-30, default 10)')
+  ).action(async (options: V2CliOptions) => {
+    await executeAsyncV2('kling-4', options, program.opts() as GlobalOptions);
+  });
+
+  for (const [name, op, inputs] of [
+    ['kling-text-to-video', 'kling-3-text-to-video', 'text'],
+    ['kling-image-to-video', 'kling-3-image-to-video', 'image'],
+  ] as const) {
+    const cmd = program
+      .command(name)
+      .description(`${inputs === 'text' ? 'Text' : 'Image'} to video with Kling v3 Standard (3-15s)`)
+      .requiredOption('-p, --prompt <text>', 'Prompt (max 2,000 characters) (required)')
+      .option('--negative-prompt <text>', 'What to keep out of the video')
+      .option('-d, --duration <seconds>', 'Length in seconds (3-15, default 5)')
+      .option('--shot-type <type>', `Staging (${KLING_3_SHOT_TYPES.join(', ')})`)
+      .option('--cfg-scale <0-1>', 'Prompt adherence (default 0.5)')
+      .option('--generate-audio', 'Generate an audio track (documented to roughly double the cost; run --dry-run)');
+    if (inputs === 'text') {
+      cmd.option('-a, --aspect-ratio <ratio>', `Aspect ratio (${KLING_3_ASPECT_RATIOS.join(', ')})`);
+    } else {
+      cmd
+        .requiredOption('-i, --image <path>', 'First frame (required)')
+        .option('--end-image <path>', 'Last frame; the video transitions to it');
+    }
+    addAsyncOptions(cmd).action(async (options: V2CliOptions) => {
+      await executeAsyncV2(op, options, program.opts() as GlobalOptions);
+    });
+  }
+
+  for (const [name, op, inputs] of [
+    ['seedance2-text-to-video', 'seedance-2-text-to-video', 'text'],
+    ['seedance2-image-to-video', 'seedance-2-image-to-video', 'image'],
+    ['seedance2-reference-to-video', 'seedance-2-reference-to-video', 'reference'],
+  ] as const) {
+    const cmd = program
+      .command(name)
+      .description(
+        inputs === 'reference'
+          ? 'Reference to video with Seedance 2.0 (needs a reference image; address as "@Image1")'
+          : `${inputs === 'text' ? 'Text' : 'Image'} to video with Seedance 2.0 (4-15s, up to 720p)`
+      )
+      .requiredOption('-p, --prompt <text>', 'Prompt (max 2,000 characters) (required)')
+      .option('-r, --resolution <tier>', `Resolution (${SEEDANCE_2_RESOLUTIONS.join(', ')})`)
+      .option('-a, --aspect-ratio <ratio>', `Aspect ratio (${SEEDANCE_2_ASPECT_RATIOS.join(', ')})`)
+      .option('-d, --duration <seconds>', 'Length in seconds (4-15; omit to let the model pick)')
+      .option('--generate-audio', 'Generate an audio track (documented to roughly double the cost; run --dry-run)');
+    if (inputs === 'image') {
+      cmd
+        .requiredOption('-i, --image <path>', 'First frame (required)')
+        .option('--end-image <path>', 'Last frame; the video transitions to it');
+    }
+    if (inputs === 'reference') {
+      cmd
+        .option('--reference-images <paths...>', 'Reference images, in prompt order')
+        .option('--reference-audios <paths...>', 'MP3 or WAV references, in prompt order (need a reference image)');
+    }
+    addAsyncOptions(cmd).action(async (options: V2CliOptions) => {
+      await executeAsyncV2(op, options, program.opts() as GlobalOptions);
     });
   }
 
@@ -1146,51 +1516,6 @@ async function executeGenerate(
 }
 
 /**
- * Execute edit command.
- */
-async function executeEdit(options: EditOptions, globalOptions: GlobalOptions): Promise<void> {
-  await executeOperation({
-    operation: 'edit-v3',
-    spinnerMessage: 'Editing image...',
-    successMessage: '✓ Edit complete\n',
-    failureMessage: '✗ Edit failed\n',
-    validateParams: { prompt: options.prompt },
-    apiMethodCaller: (api) =>
-      api.edit({
-        prompt: options.prompt,
-        image: options.image,
-        mask: options.mask,
-        magicPrompt: options.magicPrompt as 'AUTO' | 'ON' | 'OFF' | undefined,
-        numImages: parseIntOption('--num-images', options.numImages, 1, 8) ?? 1,
-        seed: parseIntOption('--seed', options.seed),
-        renderingSpeed: options.renderingSpeed as
-          | 'FLASH'
-          | 'TURBO'
-          | 'DEFAULT'
-          | 'QUALITY'
-          | undefined,
-        styleType: options.styleType as
-          | 'AUTO'
-          | 'GENERAL'
-          | 'REALISTIC'
-          | 'DESIGN'
-          | 'FICTION'
-          | undefined,
-        stylePreset: options.stylePreset,
-      }),
-    resultHandler: (response, globalOpts) =>
-      saveResults(
-        response,
-        'edit-v3',
-        options.prompt,
-        globalOpts.outputDir,
-        options
-      ),
-    globalOptions,
-  });
-}
-
-/**
  * Execute remix command.
  */
 async function executeRemix(options: RemixOptions, globalOptions: GlobalOptions): Promise<void> {
@@ -1391,7 +1716,6 @@ async function saveResults(
   baseOutputDir: string,
   options:
     | GenerateOptions
-    | EditOptions
     | RemixOptions
     | ReframeOptions
     | ReplaceBackgroundOptions

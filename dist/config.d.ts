@@ -27,6 +27,10 @@ export declare const API_VERSION = "v1";
 /** Ideogram API endpoint paths, relative to BASE_URL. */
 export declare const ENDPOINTS: {
     readonly GENERATE_V3: "/v1/ideogram-v3/generate";
+    /**
+     * Deprecated by Ideogram on 2026-04-29 and no longer called: since 3.0,
+     * edit() posts to INPAINT_V3. Kept so code that reads it still resolves.
+     */
     readonly EDIT_V3: "/v1/ideogram-v3/edit";
     readonly REMIX_V3: "/v1/ideogram-v3/remix";
     readonly REFRAME_V3: "/v1/ideogram-v3/reframe";
@@ -48,6 +52,33 @@ export declare const ENDPOINTS: {
     readonly VIDEO_SEEDANCE_25_TEXT: "/v2/video/generate/seedance-2-5-text-to-video";
     readonly VIDEO_SEEDANCE_25_IMAGE: "/v2/video/generate/seedance-2-5-image-to-video";
     readonly VIDEO_SEEDANCE_25_REFERENCE: "/v2/video/generate/seedance-2-5-reference-to-video";
+    readonly INPAINT_V3: "/v2/image/inpaint/ideogram-3";
+    readonly REMIX_V46: "/v2/image/remix/ideogram-4-6";
+    readonly REMIX_V45: "/v2/image/remix/ideogram-4-5";
+    readonly REMIX_V4: "/v2/image/remix/ideogram-4";
+    readonly REMIX_AUTO: "/v2/image/remix/auto";
+    readonly DESCRIBE_V4: "/v2/image/describe/ideogram-4";
+    readonly REMOVE_BACKGROUND: "/v2/image/remove-background/ideogram-1";
+    readonly REMOVE_OBJECT: "/v2/image/remove-object/ideogram-1";
+    readonly REPLACE_BACKGROUND_V45: "/v2/image/replace-background/ideogram-4-5";
+    readonly REPLACE_BACKGROUND_GPT_IMAGE_2: "/v2/image/replace-background/gpt-image-2";
+    readonly REFRAME_NANO_BANANA_2: "/v2/image/reframe/nano-banana-2";
+    readonly UPSCALE_NANO_BANANA_PRO: "/v2/image/upscale/nano-banana-pro";
+    readonly UPSCALE_TOPAZ_BLOOM_2: "/v2/image/upscale/topaz-bloom-2";
+    readonly UPSCALE_TOPAZ_REDEFINE: "/v2/image/upscale/topaz-redefine";
+    readonly UPSCALE_TOPAZ_STANDARD_2: "/v2/image/upscale/topaz-standard-2";
+    readonly UPSCALE_TOPAZ_TEXT_REFINE: "/v2/image/upscale/topaz-text-refine";
+    readonly UPSCALE_TOPAZ_WONDER_3_5: "/v2/image/upscale/topaz-wonder-3-5";
+    readonly UPSCALE_TOPAZ_WONDER_4: "/v2/image/upscale/topaz-wonder-4";
+    readonly VECTORIZE: "/v2/svg/vectorize/ideogram-vector-1";
+    readonly GENERATE_SVG_GPT_IMAGE_2_6_FLARE: "/v2/svg/generate/gpt-image-2-6-flare";
+    readonly GENERATE_SVG_GPT_IMAGE_2_6_SUNBURST: "/v2/svg/generate/gpt-image-2-6-sunburst";
+    readonly VIDEO_KLING_4: "/v2/video/generate/kling-4";
+    readonly VIDEO_KLING_3_TEXT: "/v2/video/generate/kling-3-standard-text-to-video";
+    readonly VIDEO_KLING_3_IMAGE: "/v2/video/generate/kling-3-standard-image-to-video";
+    readonly VIDEO_SEEDANCE_2_TEXT: "/v2/video/generate/seedance-2-text-to-video";
+    readonly VIDEO_SEEDANCE_2_IMAGE: "/v2/video/generate/seedance-2-image-to-video";
+    readonly VIDEO_SEEDANCE_2_REFERENCE: "/v2/video/generate/seedance-2-reference-to-video";
     readonly GENERATIONS: "/v2/generations";
 };
 /** Valid resolutions for Ideogram 3.0. */
@@ -102,8 +133,51 @@ export declare const MINIMAX_H3_RESOLUTIONS: readonly ["480P", "768P", "2K", "4K
 export declare const MINIMAX_H3_PROMPT_EXPANSION_MODES: readonly ["disabled", "fast", "balanced", "quality"];
 /** Aspect ratios for Seedance 2.5 video. */
 export declare const SEEDANCE_25_ASPECT_RATIOS: readonly ["auto", "21x9", "16x9", "4x3", "1x1", "3x4", "9x16"];
-/** Resolution tiers for Seedance 2.5 video. */
-export declare const SEEDANCE_25_RESOLUTIONS: readonly ["480p", "720p", "1080p"];
+/** Resolution tiers for Seedance 2.5 video ('4k' added by Ideogram after 2026-11-22; seen 2026-12-15). */
+export declare const SEEDANCE_25_RESOLUTIONS: readonly ["480p", "720p", "1080p", "4k"];
+/** v2 style presets: the v1 STYLE_PRESETS, lowercase (inpaint, remix auto). */
+export declare const V2_STYLE_PRESETS: string[];
+/** Style types on the v2 Ideogram 3.0 endpoints (inpaint); same values as AUTO_STYLE_TYPES. */
+export declare const V2_STYLE_TYPES: readonly ["auto", "general", "realistic", "design", "custom", "fiction", "stylized"];
+/** Quality for remix 4.5 / 4.6 and GPT Image 2 background replacement. */
+export declare const REMIX_QUALITIES: readonly ["low", "medium", "high"];
+/** Named sizes for remix 4.6 (besides an exact 'WIDTHxHEIGHT'). 4.5 has only 'source'. */
+export declare const REMIX_V46_SIZES: readonly ["source", "source_4k"];
+/** Resolution tiers for remix auto (no 4k, unlike generate auto). */
+export declare const REMIX_AUTO_RESOLUTION_TIERS: readonly ["1k", "2k"];
+/** The upscale models the v2 API offers besides 'auto' (each is its own endpoint and method). */
+export declare const UPSCALE_MODELS: readonly ["nano-banana-pro", "topaz-bloom-2", "topaz-redefine", "topaz-standard-2", "topaz-text-refine", "topaz-wonder-3-5", "topaz-wonder-4"];
+/** Nano Banana Pro upscale tiers (uppercase, as the API spells them). */
+export declare const NANO_BANANA_PRO_RESOLUTION_TIERS: readonly ["1K", "2K", "4K"];
+/** Topaz: where enhancements apply. */
+export declare const TOPAZ_SUBJECT_DETECTION: readonly ["all", "foreground", "background"];
+/** Topaz Wonder 3.5 enhancement strengths. */
+export declare const TOPAZ_WONDER_3_5_STRENGTHS: readonly ["low", "medium", "high"];
+/** Topaz Wonder 4 factors: no x8 (dry run 2026-12-15: 400 "'x8' is not one of ['x2', 'x4']"). */
+export declare const TOPAZ_WONDER_4_UPSCALE_FACTORS: readonly ["x2", "x4"];
+/** Vectorizer detail modes. */
+export declare const VECTORIZE_MODES: readonly ["simple", "detailed", "auto"];
+/** GPT Image 2.6 Flare / Sunburst SVG rendering effort. */
+export declare const GPT_SVG_QUALITIES: readonly ["auto", "low", "medium", "high", "xhigh", "max"];
+/** GPT Image 2.6 Flare / Sunburst SVG planning effort. */
+export declare const GPT_SVG_THINKING_LEVELS: readonly ["low", "medium", "high"];
+/**
+ * Nano Banana 2 reframe aspect ratios. Written 'W:H' with a colon, unlike the
+ * other v2 'WxH' ratios ('16x9' is rejected with a 400).
+ */
+export declare const NANO_BANANA_2_REFRAME_ASPECT_RATIOS: readonly ["1:1", "3:2", "2:3", "4:3", "3:4", "5:4", "4:5", "16:9", "9:16", "21:9", "4:1", "1:4", "8:1", "1:8"];
+/** Kling 4.0 aspect ratios. */
+export declare const KLING_4_ASPECT_RATIOS: readonly ["16x9", "9x16", "1x1", "21x9"];
+/** Kling 4.0 resolution tiers. */
+export declare const KLING_4_RESOLUTIONS: readonly ["720p", "1080p"];
+/** Kling v3 Standard aspect ratios (text to video). */
+export declare const KLING_3_ASPECT_RATIOS: readonly ["16x9", "9x16", "1x1"];
+/** Kling v3 Standard shot types. */
+export declare const KLING_3_SHOT_TYPES: readonly ["customize", "intelligent"];
+/** Seedance 2.0 aspect ratios (same as 2.5). */
+export declare const SEEDANCE_2_ASPECT_RATIOS: readonly ["auto", "21x9", "16x9", "4x3", "1x1", "3x4", "9x16"];
+/** Seedance 2.0 resolution tiers (no 1080p: dry run 2026-12-15 answered 400). */
+export declare const SEEDANCE_2_RESOLUTIONS: readonly ["480p", "720p"];
 /** Documented v2 limits (counts in files, sizes in bytes, areas in pixels). */
 export declare const V2_LIMITS: {
     readonly promptMaxLength: 10000;
@@ -178,6 +252,92 @@ export declare const V2_LIMITS: {
         readonly maxFileBytes: number;
         readonly maxAudioBytes: number;
     };
+    /** Ideogram 3.0 inpaint (edit()): source and mask max 25MB; style references max 10. */
+    readonly inpaint: {
+        readonly maxFileBytes: number;
+        readonly maxStyleReferenceImages: 10;
+    };
+    /** Remix 4.5 / 4.6: up to 4 references. 4.0 and auto document 50MB sources. */
+    readonly remix: {
+        readonly maxReferenceImages: 4;
+        readonly maxFileBytes: number;
+        readonly imageWeight: {
+            readonly min: 1;
+            readonly max: 100;
+        };
+    };
+    readonly describeV4: {
+        readonly maxFileBytes: number;
+    };
+    readonly removeBackground: {
+        readonly maxFileBytes: number;
+    };
+    readonly removeObject: {
+        readonly maxFileBytes: number;
+    };
+    readonly replaceBackground: {
+        readonly maxFileBytes: number;
+        readonly gptPromptMaxLength: 4000;
+        readonly v45MaxImages: 4;
+    };
+    readonly reframeNanoBanana2: {
+        readonly maxFileBytes: number;
+        readonly maxImages: 4;
+    };
+    readonly upscaleModels: {
+        readonly maxFileBytes: number;
+        readonly nanoBananaProPromptMaxLength: 2000;
+        readonly topazPromptMaxLength: 1024;
+        readonly creativity: {
+            readonly min: 1;
+            readonly max: 9;
+        };
+        readonly texture: {
+            readonly min: 1;
+            readonly max: 5;
+        };
+    };
+    readonly vectorize: {
+        readonly maxFileBytes: number;
+        readonly shapeDensity: {
+            readonly min: 1;
+            readonly max: 16;
+        };
+        readonly colorVariety: {
+            readonly min: 1;
+            readonly max: 8;
+        };
+    };
+    readonly gptSvg: {
+        readonly promptMaxLength: 9500;
+    };
+    readonly kling4: {
+        readonly promptMaxLength: 11000;
+        readonly maxFrames: 10;
+        readonly maxReferenceImages: 10;
+        readonly duration: {
+            readonly min: 3;
+            readonly max: 30;
+        };
+        readonly maxFileBytes: number;
+    };
+    readonly kling3: {
+        readonly promptMaxLength: 2000;
+        readonly duration: {
+            readonly min: 3;
+            readonly max: 15;
+        };
+        readonly maxFileBytes: number;
+    };
+    readonly seedance2: {
+        readonly promptMaxLength: 2000;
+        readonly duration: {
+            readonly min: 4;
+            readonly max: 15;
+        };
+        readonly maxFileBytes: number;
+        readonly maxAudioBytes: number;
+    };
     /** Area bound for a 4.5 edit / exact size: 2048x2048. */
     readonly maxEditPixels: 4194304;
     readonly minSide: 256;
@@ -223,6 +383,53 @@ export interface V2ValidationParams {
     referenceAudioCount?: number;
     /** minimax-h3-reference-to-video */
     promptExpansionMode?: string;
+    /** remix-*: how closely the result follows the source (1-100). */
+    imageWeight?: number;
+    /** remix-v45/-v46, vectorize: an asset identifier was given in place of the image. */
+    imageAssetIdentifier?: {
+        asset_type?: string;
+        asset_id?: string;
+        collection_id?: string;
+    };
+    /** remix-v45/-v46: reference asset identifiers. */
+    referenceImageAssetIdentifiers?: Array<{
+        asset_type?: string;
+        asset_id?: string;
+        collection_id?: string;
+    }>;
+    /** inpaint-v3: number of style reference images. */
+    styleReferenceImageCount?: number;
+    /** inpaint-v3, remix-auto: lowercase style preset. */
+    stylePreset?: string;
+    /** inpaint-v3, remix-auto: 8-hex-digit style codes. */
+    styleCodes?: string[];
+    /** replace-background-v45: a background reference image was given. */
+    hasBackgroundReference?: boolean;
+    /** kling-4: number of frames. */
+    frameCount?: number;
+    /** kling-3-*: shot type. */
+    shotType?: string;
+    /** kling-3-*: prompt adherence (0-1). */
+    cfgScale?: number;
+    /** vectorize */
+    mode?: string;
+    shapeDensity?: number;
+    colorVariety?: number;
+    /** generate-svg-gpt-* */
+    thinkingLevel?: string;
+    /** upscale-topaz-* */
+    creativity?: number;
+    texture?: number;
+    detailStrength?: number;
+    strength?: number;
+    sharpen?: number;
+    denoise?: number;
+    fixCompression?: number;
+    faceEnhancement?: boolean;
+    faceEnhancementStrength?: number;
+    faceEnhancementCreativity?: number;
+    subjectDetection?: string;
+    enhancementStrength?: string;
 }
 /**
  * Membership test for a literal tuple: `list.includes(x)` rejects a plain string argument.
@@ -294,7 +501,7 @@ export declare function parseContextWindow(value: string, imageDims?: {
  */
 export declare function assertColorPalette(palette: unknown): asserts palette is V2ColorPalette;
 /** Every v2 operation key, for rejecting an unknown one by name. `V2OperationKey` is derived from it. */
-export declare const V2_OPERATION_KEYS: readonly ["generate-v4", "generate-v4-transparent", "generate-v4-custom", "generate-v45", "generate-v46", "generate-auto", "precise-edit-v45", "precise-edit-v46", "upscale-auto", "generate-svg", "minimax-h3-text-to-video", "minimax-h3-image-to-video", "minimax-h3-reference-to-video", "seedance-2-5-text-to-video", "seedance-2-5-image-to-video", "seedance-2-5-reference-to-video"];
+export declare const V2_OPERATION_KEYS: readonly ["generate-v4", "generate-v4-transparent", "generate-v4-custom", "generate-v45", "generate-v46", "generate-auto", "precise-edit-v45", "precise-edit-v46", "upscale-auto", "generate-svg", "minimax-h3-text-to-video", "minimax-h3-image-to-video", "minimax-h3-reference-to-video", "seedance-2-5-text-to-video", "seedance-2-5-image-to-video", "seedance-2-5-reference-to-video", "inpaint-v3", "remix-v46", "remix-v45", "remix-v4", "remix-auto", "describe-v4", "remove-background", "remove-object", "replace-background-v45", "replace-background-gpt-image-2", "reframe-nano-banana-2", "upscale-nano-banana-pro", "upscale-topaz-bloom-2", "upscale-topaz-redefine", "upscale-topaz-standard-2", "upscale-topaz-text-refine", "upscale-topaz-wonder-3-5", "upscale-topaz-wonder-4", "vectorize", "generate-svg-gpt-image-2-6-flare", "generate-svg-gpt-image-2-6-sunburst", "kling-4", "kling-3-text-to-video", "kling-3-image-to-video", "seedance-2-text-to-video", "seedance-2-image-to-video", "seedance-2-reference-to-video"];
 /** v2 operation keys accepted by validateV2Params (re-exported from types). */
 export type V2OperationKey = (typeof V2_OPERATION_KEYS)[number];
 /**

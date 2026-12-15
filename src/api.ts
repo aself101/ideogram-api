@@ -56,6 +56,34 @@ import type {
   Seedance25TextToVideoParams,
   Seedance25ImageToVideoParams,
   Seedance25ReferenceToVideoParams,
+  RemixV45Params,
+  RemixV46Params,
+  RemixV4Params,
+  RemixAutoParams,
+  DescribeV4Params,
+  DescribeV4Response,
+  RemoveBackgroundParams,
+  RemoveObjectParams,
+  ReplaceBackgroundV45Params,
+  ReplaceBackgroundGptImage2Params,
+  ReframeNanoBanana2Params,
+  ReframeNanoBanana2Response,
+  UpscaleNanoBananaProParams,
+  UpscaleTopazBloom2Params,
+  UpscaleTopazRedefineParams,
+  UpscaleTopazStandard2Params,
+  UpscaleTopazTextRefineParams,
+  UpscaleTopazWonder35Params,
+  UpscaleTopazWonder4Params,
+  VectorizeParams,
+  GenerateSvgGptParams,
+  Kling4Params,
+  Kling3TextToVideoParams,
+  Kling3ImageToVideoParams,
+  Seedance2TextToVideoParams,
+  Seedance2ImageToVideoParams,
+  Seedance2ReferenceToVideoParams,
+  AssetIdentifier,
   V2Acknowledgement,
   V2ColorPalette,
   UpscaledImage,
@@ -108,6 +136,12 @@ const BODY_LIMITS = {
   // MiniMax H3 allows 12 references across images and audio. Seedance 2.5
   // documents no count; the same ceiling is assumed.
   videoReferences: 12 * 50 * MB + MB,
+  // Added 2026-12-15 (3.0).
+  inpaint: 12 * 25 * MB + MB, // image + mask + 10 style references
+  remix: 5 * 50 * MB + MB, // source + 4 references
+  describeV4: 10 * MB + MB,
+  twoImages: 2 * 50 * MB + MB, // remove-object (image + mask), replace-background v4.5 (image + reference)
+  kling4: 20 * 50 * MB + MB, // 10 frames + 10 references
 } as const;
 
 /**
@@ -177,6 +211,11 @@ function isRetryablePollFailure(error: IdeogramAPIError): boolean {
 const BODY_EXCERPT_BYTES = 500;
 
 /** Normalize a v2 color palette: a bare preset name becomes `{ name }`. */
+/** Lowercase a string option (2.x uppercase enum values on v2 endpoints); other values pass through. */
+function lowerOf<T>(value: T): T | string {
+  return typeof value === 'string' ? value.toLowerCase() : value;
+}
+
 function toPaletteObject(palette: V2ColorPalette | undefined): object | undefined {
   if (palette === undefined) return undefined;
   return typeof palette === 'string' ? { name: palette } : palette;
@@ -715,52 +754,75 @@ export class IdeogramAPI {
   }
 
   /**
-   * Edit image with Ideogram 3.0.
-   * Edit images using masks with natural language prompts.
+   * Edit (inpaint) an image with Ideogram 3.0: repaint the masked region from a prompt.
    *
-   * @param params - Edit parameters
-   * @returns Response with edited images
-   * @throws Error if edit fails
+   * Changed in 3.0: posts to POST /v2/image/inpaint/ideogram-3 (multipart). 2.x
+   * called /v1/ideogram-v3/edit, which Ideogram deprecated on 2026-04-29. The
+   * response is now a V2GenerationResponse (generation_id, seed, data; no
+   * `created`), and dryRun, async, webhookUrl, enableCopyrightDetection and
+   * styleReferenceImages are accepted. The 2.x uppercase values ('AUTO',
+   * 'DEFAULT', 'GENERAL', preset names) are sent lowercase, which v2 requires.
+   * colorPalette and renderingSpeed 'FLASH' have no v2 equivalent and throw.
+   *
+   * @param params - Edit parameters; `dryRun: true` returns a PriceQuote
+   * @returns The edited images (sync), an acknowledgement to poll (`async`), or a PriceQuote
+   * @throws Error if image or mask is missing, or a 2.x-only value is passed
    *
    * @example
    * const response = await api.edit({
    *   prompt: 'Change the sky to golden hour',
    *   image: './photo.jpg',
-   *   mask: './mask.png'
+   *   mask: './mask.png' // black = repaint
    * });
    */
-  async edit(params: EditParams): Promise<GenerationResponse> {
-    this.logger.info('Editing image with Ideogram 3.0');
+  async edit(params: EditParams & { dryRun: true }): Promise<PriceQuote>;
+  async edit(params: EditParams & { dryRun?: false }): Promise<V2GenerationResponse>;
+  async edit(params: EditParams): Promise<V2GenerationResponse | PriceQuote>;
+  async edit(params: EditParams): Promise<V2GenerationResponse | PriceQuote> {
+    if (params.colorPalette !== undefined) {
+      throw new Error(
+        "edit() uses Ideogram's v2 inpaint endpoint since 3.0 (the v1 edit endpoint was deprecated), which takes no color palette. " +
+          'Remove colorPalette, or use styleCodes, stylePreset or styleReferenceImages.'
+      );
+    }
+    const speed = lowerOf(params.renderingSpeed);
+    if (speed === 'flash') {
+      throw new Error("renderingSpeed 'FLASH' is not available on the v2 inpaint endpoint: use 'turbo', 'default' or 'quality'");
+    }
+    if (params.image === undefined || params.image === null) {
+      throw new Error(`image is required: pass a file path or a Buffer as \`image\` (got ${describeValue(params.image)})`);
+    }
+    if (params.mask === undefined || params.mask === null) {
+      throw new Error(`mask is required: pass a file path or a Buffer as \`mask\` (got ${describeValue(params.mask)})`);
+    }
+    this.logger.info('Editing image with Ideogram 3.0 (inpaint)');
     this.logger.debug(`Prompt: "${params.prompt}"`);
-
-    // Load image and mask
-    const imageBuffer = Buffer.isBuffer(params.image)
-      ? params.image
-      : await loadImageAsBuffer(params.image);
-
-    const maskBuffer = Buffer.isBuffer(params.mask)
-      ? params.mask
-      : await loadImageAsBuffer(params.mask);
-
     const formData = buildFormData({
       prompt: params.prompt,
-      image: imageBuffer,
-      mask: maskBuffer,
-      magic_prompt: params.magicPrompt || 'AUTO',
-      num_images: v1NumImages(params.numImages),
+      image: await this._loadImage(params.image),
+      mask: await this._loadImage(params.mask),
+      magic_prompt: lowerOf(params.magicPrompt),
+      num_images: params.numImages === undefined ? undefined : v1NumImages(params.numImages),
       seed: params.seed,
-      rendering_speed: params.renderingSpeed || 'DEFAULT',
-      style_type: params.styleType,
-      style_preset: params.stylePreset,
-      color_palette: params.colorPalette,
+      rendering_speed: speed,
+      style_type: lowerOf(params.styleType),
+      style_preset: lowerOf(params.stylePreset),
       style_codes: params.styleCodes,
+      style_reference_images: await this._loadImages(params.styleReferenceImages),
+      enable_copyright_detection: params.enableCopyrightDetection,
+      async: params.async,
+      webhook_url: params.webhookUrl,
     });
-
-    const response = await this._makeRequest<GenerationResponse>(ENDPOINTS.EDIT_V3, formData);
-
-    this.logger.info(`Edited image successfully (${response.data?.length || 0} results)`);
-
-    return response;
+    const result = await this._request<V2GenerationResponse | PriceQuote>({
+      method: 'POST',
+      endpoint: ENDPOINTS.INPAINT_V3,
+      query: this._v2Query(params.dryRun),
+      form: formData,
+      timeoutMs: params.timeoutMs ?? V2_TIMEOUT_MS,
+      maxBodyBytes: BODY_LIMITS.inpaint,
+    });
+    this._logV2Result('Ideogram 3.0 inpaint', result);
+    return result;
   }
 
   /**
@@ -1555,6 +1617,817 @@ export class IdeogramAPI {
     });
   }
 
+  // ==================== v2: added 2026-12-15 (3.0) ====================
+
+  /** Throw unless exactly one of an uploaded image and an asset identifier is given. */
+  private _oneSource(image: ImageInput | undefined | null, asset: AssetIdentifier | undefined, what: string): void {
+    const hasImage = image !== undefined && image !== null;
+    if (hasImage && asset !== undefined) {
+      throw new Error(`Pass the ${what} as image or imageAssetIdentifier, not both`);
+    }
+    if (!hasImage && asset === undefined) {
+      throw new Error(
+        `image is required: pass a file path or a Buffer as \`image\`, or an existing asset as \`imageAssetIdentifier\` (got ${describeValue(image)})`
+      );
+    }
+  }
+
+  /** Throw when a required image input is missing. */
+  private _requireImage(value: unknown, name: string, what = 'a file path or a Buffer'): void {
+    if (value === undefined || value === null) {
+      throw new Error(`${name} is required: pass ${what} as \`${name}\` (got ${describeValue(value)})`);
+    }
+  }
+
+  /** POST a multipart form to a sync-capable v2 image endpoint and log the outcome. */
+  private async _postImageForm<T extends V2GenerationResponse | V2Acknowledgement>(
+    label: string,
+    endpoint: string,
+    form: FormData,
+    opts: { dryRun?: boolean; timeoutMs?: number; maxBodyBytes: number }
+  ): Promise<T | PriceQuote> {
+    const result = await this._request<T | PriceQuote>({
+      method: 'POST',
+      endpoint,
+      query: this._v2Query(opts.dryRun),
+      form,
+      timeoutMs: opts.timeoutMs ?? V2_TIMEOUT_MS,
+      maxBodyBytes: opts.maxBodyBytes,
+    });
+    this._logV2Result(label, result);
+    return result;
+  }
+
+  /**
+   * Shared body of the four remix methods: checks and loads the source (an
+   * upload or, on 4.5 / 4.6, an asset identifier), then posts the
+   * model-specific fields.
+   */
+  private async _remixV2(
+    label: string,
+    endpoint: string,
+    params: { prompt: string; image?: ImageInput; imageAssetIdentifier?: AssetIdentifier; dryRun?: boolean; timeoutMs?: number },
+    fields: Record<string, unknown>
+  ): Promise<V2GenerationResponse | PriceQuote> {
+    this._oneSource(params.image, params.imageAssetIdentifier, 'remix source');
+    this.logger.info(`Remixing image with ${label}`);
+    this.logger.debug(`Prompt: "${params.prompt}"`);
+    const formData = buildFormData({
+      prompt: params.prompt,
+      image: params.image !== undefined && params.image !== null ? await this._loadImage(params.image) : undefined,
+      // One part holding the object as JSON, like the other object fields.
+      image_asset_identifier: params.imageAssetIdentifier,
+      ...fields,
+    });
+    return this._postImageForm<V2GenerationResponse>(`${label} remix`, endpoint, formData, {
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.remix,
+    });
+  }
+
+  /** Fields remix 4.5 and 4.6 share. */
+  private async _remixV4xFields(params: RemixV45Params): Promise<Record<string, unknown>> {
+    const ids = params.referenceImageAssetIdentifiers;
+    if (ids && ids.length > 0 && params.referenceImages && params.referenceImages.length > 0) {
+      throw new Error('Pass referenceImages or referenceImageAssetIdentifiers, not both');
+    }
+    return {
+      // An array of objects goes as ONE part holding a JSON array, as generateSvg sends
+      // image_asset_identifiers (one object per part was rejected there, 2026-11-22).
+      reference_image_asset_identifiers: ids && ids.length > 0 ? JSON.stringify(ids) : undefined,
+      reference_images: await this._loadImages(params.referenceImages),
+      image_weight: params.imageWeight,
+      num_images: params.numImages,
+      seed: params.seed,
+      size: params.size,
+      quality: params.quality,
+      enable_copyright_detection: params.enableCopyrightDetection,
+      async: params.async,
+      webhook_url: params.webhookUrl,
+    };
+  }
+
+  /**
+   * Remix an image with Ideogram 4.6 (multipart): transform `image` (or an
+   * existing asset) guided by the prompt, optionally bringing in up to four
+   * reference images. `size` 'source' (default) keeps the source shape at 2K,
+   * 'source_4k' at 4K, or give an exact 'WIDTHxHEIGHT'. There is no magic prompt.
+   *
+   * @example
+   * const res = await api.remixV46({ prompt: 'As a watercolor', image: './photo.jpg', imageWeight: 60 });
+   */
+  async remixV46(params: RemixV46Params & { dryRun: true }): Promise<PriceQuote>;
+  async remixV46(params: RemixV46Params & { dryRun?: false }): Promise<V2GenerationResponse>;
+  async remixV46(params: RemixV46Params): Promise<V2GenerationResponse | PriceQuote>;
+  async remixV46(params: RemixV46Params): Promise<V2GenerationResponse | PriceQuote> {
+    return this._remixV2('Ideogram 4.6', ENDPOINTS.REMIX_V46, params, await this._remixV4xFields(params));
+  }
+
+  /**
+   * Remix an image with Ideogram 4.5 (multipart). Same fields as remixV46;
+   * `size` is 'source' or a supported Ideogram 4.5 size.
+   *
+   * @example
+   * const res = await api.remixV45({ prompt: 'Make it night', image: './street.jpg', quality: 'medium' });
+   */
+  async remixV45(params: RemixV45Params & { dryRun: true }): Promise<PriceQuote>;
+  async remixV45(params: RemixV45Params & { dryRun?: false }): Promise<V2GenerationResponse>;
+  async remixV45(params: RemixV45Params): Promise<V2GenerationResponse | PriceQuote>;
+  async remixV45(params: RemixV45Params): Promise<V2GenerationResponse | PriceQuote> {
+    return this._remixV2('Ideogram 4.5', ENDPOINTS.REMIX_V45, params, await this._remixV4xFields(params));
+  }
+
+  /**
+   * Remix an image with Ideogram 4.0 (multipart). Omit `resolution` to keep the source's shape.
+   *
+   * @example
+   * const res = await api.remixV4({ prompt: 'Neon style', image: './photo.jpg', renderingSpeed: 'turbo' });
+   */
+  async remixV4(params: RemixV4Params & { dryRun: true }): Promise<PriceQuote>;
+  async remixV4(params: RemixV4Params & { dryRun?: false }): Promise<V2GenerationResponse>;
+  async remixV4(params: RemixV4Params): Promise<V2GenerationResponse | PriceQuote>;
+  async remixV4(params: RemixV4Params): Promise<V2GenerationResponse | PriceQuote> {
+    return this._remixV2('Ideogram 4.0', ENDPOINTS.REMIX_V4, { ...params, imageAssetIdentifier: undefined }, {
+      image_weight: params.imageWeight,
+      num_images: params.numImages,
+      seed: params.seed,
+      resolution: params.resolution,
+      rendering_speed: params.renderingSpeed,
+      enable_copyright_detection: params.enableCopyrightDetection,
+      async: params.async,
+      webhook_url: params.webhookUrl,
+    });
+  }
+
+  /**
+   * Remix an image with the model Ideogram picks (multipart). The image is
+   * used for this request only. Palettes, style codes, presets and non-auto
+   * style types work at resolution tier 1k only.
+   *
+   * @example
+   * const res = await api.remixAuto({ prompt: 'As a travel poster', image: './photo.jpg', stylePreset: 'travel_poster' });
+   */
+  async remixAuto(params: RemixAutoParams & { dryRun: true }): Promise<PriceQuote>;
+  async remixAuto(params: RemixAutoParams & { dryRun?: false }): Promise<V2GenerationResponse>;
+  async remixAuto(params: RemixAutoParams): Promise<V2GenerationResponse | PriceQuote>;
+  async remixAuto(params: RemixAutoParams): Promise<V2GenerationResponse | PriceQuote> {
+    return this._remixV2('automatic model selection', ENDPOINTS.REMIX_AUTO, { ...params, imageAssetIdentifier: undefined }, {
+      image_weight: params.imageWeight,
+      negative_prompt: params.negativePrompt,
+      resolution: params.resolution,
+      aspect_ratio: params.aspectRatio,
+      resolution_tier: params.resolutionTier,
+      magic_prompt: params.magicPrompt,
+      seed: params.seed,
+      style_preset: params.stylePreset,
+      color_palette: toPaletteObject(params.colorPalette),
+      style_codes: params.styleCodes,
+      style_type: params.styleType,
+      num_images: params.numImages,
+      enable_copyright_detection: params.enableCopyrightDetection,
+      async: params.async,
+      webhook_url: params.webhookUrl,
+    });
+  }
+
+  /**
+   * Describe an image as a structured Ideogram 4.0 prompt (multipart). The
+   * `json_prompt` can be passed back to generateV4 as the prompt (JSON.stringify it).
+   *
+   * There is no dryRun: the endpoint ignores `?dry_run=true` and describes the
+   * image for real, billed ($0.01 on 2026-12-15).
+   *
+   * @example
+   * const { json_prompt } = await api.describeV4({ image: './photo.jpg', includeTags: true });
+   */
+  async describeV4(params: DescribeV4Params): Promise<DescribeV4Response> {
+    if ('dryRun' in params && Reflect.get(params, 'dryRun') !== undefined) {
+      throw new Error('describeV4() has no dry run: the endpoint ignores dry_run and bills the request');
+    }
+    this._requireImage(params.image, 'image');
+    this.logger.info('Describing image with Ideogram 4.0');
+    const formData = buildFormData({
+      image: await this._loadImage(params.image),
+      include_bbox: params.includeBbox,
+      include_style_descriptions: params.includeStyleDescriptions,
+      include_tags: params.includeTags,
+    });
+    const result = await this._request<DescribeV4Response>({
+      method: 'POST',
+      endpoint: ENDPOINTS.DESCRIBE_V4,
+      form: formData,
+      timeoutMs: params.timeoutMs ?? V2_TIMEOUT_MS,
+      maxBodyBytes: BODY_LIMITS.describeV4,
+    });
+    this.logger.info(`Described image (description ${serverText(result.description_id)})`);
+    return result;
+  }
+
+  /**
+   * Remove the background and return the foreground as a transparent PNG (multipart).
+   * Synchronous by default; `async: true` returns a generation_id to poll. No webhook.
+   *
+   * A synchronous request that fails after the response started streaming
+   * answers HTTP 200 with `{ error, status_code }`; this throws an
+   * IdeogramAPIError for it (possiblyBilled true, `status` = that status_code).
+   *
+   * @example
+   * const res = await api.removeBackground({ image: './product.jpg' });
+   */
+  async removeBackground(params: RemoveBackgroundParams & { dryRun: true }): Promise<PriceQuote>;
+  async removeBackground(params: RemoveBackgroundParams & { dryRun?: false }): Promise<V2GenerationResponse>;
+  async removeBackground(params: RemoveBackgroundParams): Promise<V2GenerationResponse | PriceQuote>;
+  async removeBackground(params: RemoveBackgroundParams): Promise<V2GenerationResponse | PriceQuote> {
+    this._requireImage(params.image, 'image');
+    this.logger.info('Removing background');
+    const formData = buildFormData({
+      image: await this._loadImage(params.image),
+      private: params.private,
+      async: params.async,
+    });
+    const result = await this._request<V2GenerationResponse | PriceQuote | { error?: unknown; status_code?: unknown }>({
+      method: 'POST',
+      endpoint: ENDPOINTS.REMOVE_BACKGROUND,
+      query: this._v2Query(params.dryRun),
+      form: formData,
+      timeoutMs: params.timeoutMs ?? V2_TIMEOUT_MS,
+      maxBodyBytes: BODY_LIMITS.upscale,
+    });
+    if (!isPriceQuote(result) && typeof (result as { generation_id?: unknown }).generation_id !== 'string') {
+      const failure = result as { error?: unknown; status_code?: unknown };
+      const status = typeof failure.status_code === 'number' ? failure.status_code : undefined;
+      const message = typeof failure.error === 'string' ? sanitizeServerText(failure.error) : 'no generation_id in the response';
+      this.logger.error(`Remove background failed mid-response${status ? ` (${status})` : ''}: ${message}. ${BILLING_NOTE}`);
+      throw new IdeogramAPIError(`Remove background failed${status ? ` (HTTP ${status})` : ''}: ${message}. ${BILLING_NOTE}`, {
+        status,
+        body: result,
+        possiblyBilled: true,
+      });
+    }
+    this._logV2Result('Remove background', result as V2GenerationResponse | PriceQuote);
+    return result as V2GenerationResponse | PriceQuote;
+  }
+
+  /**
+   * Remove a masked object (multipart). Always asynchronous. The mask is
+   * WHITE where to remove (>= 128): the opposite of edit()'s black-to-repaint mask.
+   *
+   * @example
+   * const ack = await api.removeObject({ image: './street.jpg', mask: './car_mask.png' });
+   * const done = await api.waitForGeneration(ack.generation_id);
+   */
+  async removeObject(params: RemoveObjectParams & { dryRun: true }): Promise<PriceQuote>;
+  async removeObject(params: RemoveObjectParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async removeObject(params: RemoveObjectParams): Promise<V2Acknowledgement | PriceQuote>;
+  async removeObject(params: RemoveObjectParams): Promise<V2Acknowledgement | PriceQuote> {
+    this._requireImage(params.image, 'image');
+    this._requireImage(params.mask, 'mask');
+    this.logger.info('Removing object');
+    const formData = buildFormData({
+      image: await this._loadImage(params.image),
+      mask: await this._loadImage(params.mask),
+      seed: params.seed,
+    });
+    return this._submitAsync('Remove object', {
+      endpoint: ENDPOINTS.REMOVE_OBJECT,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.twoImages,
+    });
+  }
+
+  /**
+   * Rebuild the background as the setting in `backgroundReference`, with
+   * Ideogram 4.5 (multipart). People in the source are kept; people in the
+   * reference are left out. Always asynchronous.
+   *
+   * @example
+   * const ack = await api.replaceBackgroundV45({ image: './portrait.jpg', backgroundReference: './cafe.jpg' });
+   */
+  async replaceBackgroundV45(params: ReplaceBackgroundV45Params & { dryRun: true }): Promise<PriceQuote>;
+  async replaceBackgroundV45(params: ReplaceBackgroundV45Params & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async replaceBackgroundV45(params: ReplaceBackgroundV45Params): Promise<V2Acknowledgement | PriceQuote>;
+  async replaceBackgroundV45(params: ReplaceBackgroundV45Params): Promise<V2Acknowledgement | PriceQuote> {
+    this._requireImage(params.image, 'image');
+    this._requireImage(params.backgroundReference, 'backgroundReference');
+    this.logger.info('Replacing background with Ideogram 4.5');
+    const formData = buildFormData({
+      image: await this._loadImage(params.image),
+      background_reference: await this._loadImage(params.backgroundReference),
+      num_images: params.numImages,
+      private: params.private,
+      webhook_url: params.webhookUrl,
+    });
+    return this._submitAsync('Ideogram 4.5 replace background', {
+      endpoint: ENDPOINTS.REPLACE_BACKGROUND_V45,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.twoImages,
+    });
+  }
+
+  /**
+   * Replace the background from a prompt with GPT Image 2 (multipart), keeping
+   * the detected foreground; no mask. Always asynchronous.
+   *
+   * @example
+   * const ack = await api.replaceBackgroundGptImage2({ image: './product.png', prompt: 'A marble countertop' });
+   */
+  async replaceBackgroundGptImage2(params: ReplaceBackgroundGptImage2Params & { dryRun: true }): Promise<PriceQuote>;
+  async replaceBackgroundGptImage2(params: ReplaceBackgroundGptImage2Params & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async replaceBackgroundGptImage2(params: ReplaceBackgroundGptImage2Params): Promise<V2Acknowledgement | PriceQuote>;
+  async replaceBackgroundGptImage2(params: ReplaceBackgroundGptImage2Params): Promise<V2Acknowledgement | PriceQuote> {
+    this._requireImage(params.image, 'image');
+    this.logger.info('Replacing background with GPT Image 2');
+    this.logger.debug(`Prompt: "${params.prompt}"`);
+    const formData = buildFormData({
+      image: await this._loadImage(params.image),
+      prompt: params.prompt,
+      quality: params.quality,
+      num_images: params.numImages,
+      private: params.private,
+      webhook_url: params.webhookUrl,
+    });
+    return this._submitAsync('GPT Image 2 replace background', {
+      endpoint: ENDPOINTS.REPLACE_BACKGROUND_GPT_IMAGE_2,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.upscale,
+    });
+  }
+
+  /**
+   * Expand an image to a new aspect ratio with Nano Banana 2 (multipart).
+   * Always asynchronous; the acknowledgement also carries the seed and output size.
+   * `aspectRatio` is written 'W:H' ('16:9'), not '16x9'.
+   *
+   * @example
+   * const ack = await api.reframeNanoBanana2({ image: './square.png', aspectRatio: '16:9' });
+   */
+  async reframeNanoBanana2(params: ReframeNanoBanana2Params & { dryRun: true }): Promise<PriceQuote>;
+  async reframeNanoBanana2(params: ReframeNanoBanana2Params & { dryRun?: false }): Promise<ReframeNanoBanana2Response>;
+  async reframeNanoBanana2(params: ReframeNanoBanana2Params): Promise<ReframeNanoBanana2Response | PriceQuote>;
+  async reframeNanoBanana2(params: ReframeNanoBanana2Params): Promise<ReframeNanoBanana2Response | PriceQuote> {
+    this._requireImage(params.image, 'image');
+    if (!params.aspectRatio) {
+      throw new Error("aspectRatio is required: pass a 'W:H' ratio such as '16:9'");
+    }
+    this.logger.info(`Reframing image to ${params.aspectRatio} with Nano Banana 2`);
+    const formData = buildFormData({
+      image: await this._loadImage(params.image),
+      aspect_ratio: params.aspectRatio,
+      num_images: params.numImages,
+    });
+    return this._submitAsync('Nano Banana 2 reframe', {
+      endpoint: ENDPOINTS.REFRAME_NANO_BANANA_2,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.upscale,
+    }) as Promise<ReframeNanoBanana2Response | PriceQuote>;
+  }
+
+  /** Shared body of the model upscalers: image check, the model's fields, the request. */
+  private async _upscaleModel(
+    label: string,
+    endpoint: string,
+    params: { image: ImageInput; async?: boolean; webhookUrl?: string; dryRun?: boolean; timeoutMs?: number },
+    fields: Record<string, unknown>
+  ): Promise<UpscaleResponse | PriceQuote> {
+    this._requireImage(params.image, 'image');
+    this.logger.info(`Upscaling image with ${label}`);
+    const formData = buildFormData({
+      image: await this._loadImage(params.image),
+      ...fields,
+      async: params.async,
+      webhook_url: params.webhookUrl,
+    });
+    const result = await this._request<UpscaleResponse | PriceQuote>({
+      method: 'POST',
+      endpoint,
+      query: this._v2Query(params.dryRun),
+      form: formData,
+      timeoutMs: params.timeoutMs ?? V2_TIMEOUT_MS,
+      maxBodyBytes: BODY_LIMITS.upscale,
+    });
+    if (!isPriceQuote(result) && result.data) {
+      this.logger.info(`Upscaled to ${serverText(result.width)}x${serverText(result.height)}`);
+    } else {
+      this._logV2Result(`${label} upscale`, result);
+    }
+    return result;
+  }
+
+  /**
+   * Upscale by regenerating at a higher tier with Nano Banana Pro ('1K', '2K' default, '4K').
+   *
+   * @example
+   * const res = await api.upscaleNanoBananaPro({ image: './photo.jpg', resolutionTier: '4K' });
+   */
+  async upscaleNanoBananaPro(params: UpscaleNanoBananaProParams & { dryRun: true }): Promise<PriceQuote>;
+  async upscaleNanoBananaPro(params: UpscaleNanoBananaProParams & { dryRun?: false }): Promise<UpscaleResponse>;
+  async upscaleNanoBananaPro(params: UpscaleNanoBananaProParams): Promise<UpscaleResponse | PriceQuote>;
+  async upscaleNanoBananaPro(params: UpscaleNanoBananaProParams): Promise<UpscaleResponse | PriceQuote> {
+    return this._upscaleModel('Nano Banana Pro', ENDPOINTS.UPSCALE_NANO_BANANA_PRO, params, {
+      prompt: params.prompt,
+      resolution_tier: params.resolutionTier,
+    });
+  }
+
+  /**
+   * Creative upscale (x2, x4, x8) with Topaz Bloom 2, optionally prompt-guided.
+   *
+   * @example
+   * const res = await api.upscaleTopazBloom2({ image: './sketch.png', upscaleFactor: 'x4', creativity: 5 });
+   */
+  async upscaleTopazBloom2(params: UpscaleTopazBloom2Params & { dryRun: true }): Promise<PriceQuote>;
+  async upscaleTopazBloom2(params: UpscaleTopazBloom2Params & { dryRun?: false }): Promise<UpscaleResponse>;
+  async upscaleTopazBloom2(params: UpscaleTopazBloom2Params): Promise<UpscaleResponse | PriceQuote>;
+  async upscaleTopazBloom2(params: UpscaleTopazBloom2Params): Promise<UpscaleResponse | PriceQuote> {
+    return this._upscaleModel('Topaz Bloom 2', ENDPOINTS.UPSCALE_TOPAZ_BLOOM_2, params, {
+      upscale_factor: params.upscaleFactor,
+      prompt: params.prompt,
+      creativity: params.creativity,
+      color_preservation: params.colorPreservation,
+      seed: params.seed,
+    });
+  }
+
+  /** Topaz face-recovery, sharpen and denoise fields (Redefine, Standard V2, Text Refine). */
+  private _topazFaceFields(params: UpscaleTopazStandard2Params | UpscaleTopazRedefineParams): Record<string, unknown> {
+    return {
+      sharpen: params.sharpen,
+      denoise: params.denoise,
+      face_enhancement: params.faceEnhancement,
+      face_enhancement_strength: params.faceEnhancementStrength,
+      face_enhancement_creativity: params.faceEnhancementCreativity,
+      subject_detection: params.subjectDetection,
+    };
+  }
+
+  /**
+   * Creative upscale (x2, x4, x8) with Topaz Redefine, guided by a prompt or `autoprompt`.
+   *
+   * @example
+   * const res = await api.upscaleTopazRedefine({ image: './old.jpg', autoprompt: true, texture: 2 });
+   */
+  async upscaleTopazRedefine(params: UpscaleTopazRedefineParams & { dryRun: true }): Promise<PriceQuote>;
+  async upscaleTopazRedefine(params: UpscaleTopazRedefineParams & { dryRun?: false }): Promise<UpscaleResponse>;
+  async upscaleTopazRedefine(params: UpscaleTopazRedefineParams): Promise<UpscaleResponse | PriceQuote>;
+  async upscaleTopazRedefine(params: UpscaleTopazRedefineParams): Promise<UpscaleResponse | PriceQuote> {
+    return this._upscaleModel('Topaz Redefine', ENDPOINTS.UPSCALE_TOPAZ_REDEFINE, params, {
+      upscale_factor: params.upscaleFactor,
+      prompt: params.prompt,
+      creativity: params.creativity,
+      autoprompt: params.autoprompt,
+      texture: params.texture,
+      detail: params.detail,
+      detail_strength: params.detailStrength,
+      ...this._topazFaceFields(params),
+      seed: params.seed,
+    });
+  }
+
+  /**
+   * Upscale (x2, x4, x8) with Topaz Standard V2; no prompt.
+   *
+   * @example
+   * const res = await api.upscaleTopazStandard2({ image: './photo.jpg', upscaleFactor: 'x2', denoise: 0.3 });
+   */
+  async upscaleTopazStandard2(params: UpscaleTopazStandard2Params & { dryRun: true }): Promise<PriceQuote>;
+  async upscaleTopazStandard2(params: UpscaleTopazStandard2Params & { dryRun?: false }): Promise<UpscaleResponse>;
+  async upscaleTopazStandard2(params: UpscaleTopazStandard2Params): Promise<UpscaleResponse | PriceQuote>;
+  async upscaleTopazStandard2(params: UpscaleTopazStandard2Params): Promise<UpscaleResponse | PriceQuote> {
+    return this._upscaleModel('Topaz Standard V2', ENDPOINTS.UPSCALE_TOPAZ_STANDARD_2, params, this._topazStandardFields(params));
+  }
+
+  /**
+   * Upscale (x2, x4, x8) with Topaz Text Refine; same fields as Standard V2.
+   *
+   * @example
+   * const res = await api.upscaleTopazTextRefine({ image: './sign.jpg', upscaleFactor: 'x4' });
+   */
+  async upscaleTopazTextRefine(params: UpscaleTopazTextRefineParams & { dryRun: true }): Promise<PriceQuote>;
+  async upscaleTopazTextRefine(params: UpscaleTopazTextRefineParams & { dryRun?: false }): Promise<UpscaleResponse>;
+  async upscaleTopazTextRefine(params: UpscaleTopazTextRefineParams): Promise<UpscaleResponse | PriceQuote>;
+  async upscaleTopazTextRefine(params: UpscaleTopazTextRefineParams): Promise<UpscaleResponse | PriceQuote> {
+    return this._upscaleModel('Topaz Text Refine', ENDPOINTS.UPSCALE_TOPAZ_TEXT_REFINE, params, this._topazStandardFields(params));
+  }
+
+  /** Fields Topaz Standard V2 and Text Refine share. */
+  private _topazStandardFields(params: UpscaleTopazStandard2Params): Record<string, unknown> {
+    return {
+      upscale_factor: params.upscaleFactor,
+      strength: params.strength,
+      fix_compression: params.fixCompression,
+      ...this._topazFaceFields(params),
+    };
+  }
+
+  /**
+   * Upscale (x2, x4, x8) with Topaz Wonder 3.5; `enhancementStrength` sets how much detail is rebuilt.
+   *
+   * @example
+   * const res = await api.upscaleTopazWonder35({ image: './photo.jpg', enhancementStrength: 'low' });
+   */
+  async upscaleTopazWonder35(params: UpscaleTopazWonder35Params & { dryRun: true }): Promise<PriceQuote>;
+  async upscaleTopazWonder35(params: UpscaleTopazWonder35Params & { dryRun?: false }): Promise<UpscaleResponse>;
+  async upscaleTopazWonder35(params: UpscaleTopazWonder35Params): Promise<UpscaleResponse | PriceQuote>;
+  async upscaleTopazWonder35(params: UpscaleTopazWonder35Params): Promise<UpscaleResponse | PriceQuote> {
+    return this._upscaleModel('Topaz Wonder 3.5', ENDPOINTS.UPSCALE_TOPAZ_WONDER_3_5, params, {
+      upscale_factor: params.upscaleFactor,
+      enhancement_strength: params.enhancementStrength,
+      seed: params.seed,
+    });
+  }
+
+  /**
+   * Upscale x2 or x4 with Topaz Wonder 4: denoise, deblur, fix compression
+   * and recover faces in one pass. No x8; output at most 100 megapixels.
+   *
+   * @example
+   * const res = await api.upscaleTopazWonder4({ image: './old.jpg', upscaleFactor: 'x4' });
+   */
+  async upscaleTopazWonder4(params: UpscaleTopazWonder4Params & { dryRun: true }): Promise<PriceQuote>;
+  async upscaleTopazWonder4(params: UpscaleTopazWonder4Params & { dryRun?: false }): Promise<UpscaleResponse>;
+  async upscaleTopazWonder4(params: UpscaleTopazWonder4Params): Promise<UpscaleResponse | PriceQuote>;
+  async upscaleTopazWonder4(params: UpscaleTopazWonder4Params): Promise<UpscaleResponse | PriceQuote> {
+    return this._upscaleModel('Topaz Wonder 4', ENDPOINTS.UPSCALE_TOPAZ_WONDER_4, params, {
+      upscale_factor: params.upscaleFactor,
+    });
+  }
+
+  /**
+   * Convert an image to SVG with Ideogram Vector 1 (multipart). Always
+   * asynchronous: retrieve the SVG with waitForGeneration, then extractSvgUrls.
+   * Pass exactly one of `image` and `imageAssetIdentifier`.
+   *
+   * @example
+   * const ack = await api.vectorize({ image: './logo.png', mode: 'simple', useGradient: false });
+   */
+  async vectorize(params: VectorizeParams & { dryRun: true }): Promise<PriceQuote>;
+  async vectorize(params: VectorizeParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async vectorize(params: VectorizeParams): Promise<V2Acknowledgement | PriceQuote>;
+  async vectorize(params: VectorizeParams): Promise<V2Acknowledgement | PriceQuote> {
+    this._oneSource(params.image, params.imageAssetIdentifier, 'source');
+    this.logger.info('Vectorizing image with Ideogram Vector 1');
+    const formData = buildFormData({
+      image: params.image !== undefined && params.image !== null ? await this._loadImage(params.image) : undefined,
+      image_asset_identifier: params.imageAssetIdentifier,
+      mode: params.mode,
+      shape_density: params.shapeDensity,
+      color_variety: params.colorVariety,
+      use_gradient: params.useGradient,
+      private: params.private,
+      target_collection_id: params.targetCollectionId,
+      webhook_url: params.webhookUrl,
+    });
+    return this._submitAsync('Ideogram Vector 1 vectorize', {
+      endpoint: ENDPOINTS.VECTORIZE,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.upscale,
+    });
+  }
+
+  /** Shared body of the GPT Image 2.6 SVG methods (JSON, identical fields). */
+  private async _generateSvgGpt(label: string, endpoint: string, params: GenerateSvgGptParams): Promise<V2Acknowledgement | PriceQuote> {
+    this.logger.info(`Generating SVG with ${label}`);
+    this.logger.debug(`Prompt: "${params.prompt}"`);
+    return this._submitAsync(`${label} SVG`, {
+      endpoint,
+      json: definedOnly({
+        prompt: params.prompt,
+        aspect_ratio: params.aspectRatio,
+        quality: params.quality,
+        thinking_level: params.thinkingLevel,
+        num_images: params.numImages,
+        seed: params.seed,
+        private: params.private,
+        target_collection_id: params.targetCollectionId,
+        webhook_url: params.webhookUrl,
+      }),
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.json,
+    });
+  }
+
+  /**
+   * Generate SVG artwork from a prompt with GPT Image 2.6 Flare (JSON; text
+   * only). Always asynchronous. `aspectRatio` is 'W:H' ('16:9'), at most 3:1.
+   *
+   * @example
+   * const ack = await api.generateSvgGptImage26Flare({ prompt: 'A fox logo', quality: 'low' });
+   */
+  async generateSvgGptImage26Flare(params: GenerateSvgGptParams & { dryRun: true }): Promise<PriceQuote>;
+  async generateSvgGptImage26Flare(params: GenerateSvgGptParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async generateSvgGptImage26Flare(params: GenerateSvgGptParams): Promise<V2Acknowledgement | PriceQuote>;
+  async generateSvgGptImage26Flare(params: GenerateSvgGptParams): Promise<V2Acknowledgement | PriceQuote> {
+    return this._generateSvgGpt('GPT Image 2.6 Flare', ENDPOINTS.GENERATE_SVG_GPT_IMAGE_2_6_FLARE, params);
+  }
+
+  /**
+   * Generate SVG artwork from a prompt with GPT Image 2.6 Sunburst. Same fields as the Flare method.
+   *
+   * @example
+   * const ack = await api.generateSvgGptImage26Sunburst({ prompt: 'A sun icon', aspectRatio: '1:1' });
+   */
+  async generateSvgGptImage26Sunburst(params: GenerateSvgGptParams & { dryRun: true }): Promise<PriceQuote>;
+  async generateSvgGptImage26Sunburst(params: GenerateSvgGptParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async generateSvgGptImage26Sunburst(params: GenerateSvgGptParams): Promise<V2Acknowledgement | PriceQuote>;
+  async generateSvgGptImage26Sunburst(params: GenerateSvgGptParams): Promise<V2Acknowledgement | PriceQuote> {
+    return this._generateSvgGpt('GPT Image 2.6 Sunburst', ENDPOINTS.GENERATE_SVG_GPT_IMAGE_2_6_SUNBURST, params);
+  }
+
+  /**
+   * Generate a video with Kling 4.0 (multipart), up to 1080p and 30 seconds.
+   * `frames` (up to 10) set the timeline: the first opens, the last of two or
+   * more closes. `referenceImages` (up to 10) are addressed as [Image1], ...
+   *
+   * @example
+   * const ack = await api.kling4({ prompt: '[Image1] walks to the camera', referenceImages: ['./hero.png'], duration: 5 });
+   */
+  async kling4(params: Kling4Params & { dryRun: true }): Promise<PriceQuote>;
+  async kling4(params: Kling4Params & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async kling4(params: Kling4Params): Promise<V2Acknowledgement | PriceQuote>;
+  async kling4(params: Kling4Params): Promise<V2Acknowledgement | PriceQuote> {
+    this.logger.info('Video with Kling 4.0');
+    const formData = buildFormData({
+      prompt: params.prompt,
+      frames: await this._loadImages(params.frames),
+      reference_images: await this._loadImages(params.referenceImages),
+      aspect_ratio: params.aspectRatio,
+      resolution: params.resolution,
+      duration: params.duration,
+      webhook_url: params.webhookUrl,
+    });
+    return this._submitAsync('Kling 4.0 video', {
+      endpoint: ENDPOINTS.VIDEO_KLING_4,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.kling4,
+    });
+  }
+
+  /**
+   * Text to video with Kling v3 Standard (JSON), 3-15 seconds.
+   *
+   * @example
+   * const ack = await api.kling3TextToVideo({ prompt: 'A red fox in snow', duration: 5, cfgScale: 0.6 });
+   */
+  async kling3TextToVideo(params: Kling3TextToVideoParams & { dryRun: true }): Promise<PriceQuote>;
+  async kling3TextToVideo(params: Kling3TextToVideoParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async kling3TextToVideo(params: Kling3TextToVideoParams): Promise<V2Acknowledgement | PriceQuote>;
+  async kling3TextToVideo(params: Kling3TextToVideoParams): Promise<V2Acknowledgement | PriceQuote> {
+    this.logger.info('Text to video with Kling v3 Standard');
+    return this._submitAsync('Kling v3 Standard text to video', {
+      endpoint: ENDPOINTS.VIDEO_KLING_3_TEXT,
+      json: definedOnly({
+        prompt: params.prompt,
+        negative_prompt: params.negativePrompt,
+        aspect_ratio: params.aspectRatio,
+        duration: params.duration,
+        generate_audio: params.generateAudio,
+        shot_type: params.shotType,
+        // A JSON number: the API rejects "0.4" ("is not of type 'number'", dry run 2026-12-15).
+        cfg_scale: params.cfgScale,
+        webhook_url: params.webhookUrl,
+      }),
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.json,
+    });
+  }
+
+  /**
+   * Image to video with Kling v3 Standard (multipart): animate `image`,
+   * optionally ending on `endImage`.
+   *
+   * @example
+   * const ack = await api.kling3ImageToVideo({ prompt: 'The camera pans right', image: './beach.png' });
+   */
+  async kling3ImageToVideo(params: Kling3ImageToVideoParams & { dryRun: true }): Promise<PriceQuote>;
+  async kling3ImageToVideo(params: Kling3ImageToVideoParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async kling3ImageToVideo(params: Kling3ImageToVideoParams): Promise<V2Acknowledgement | PriceQuote>;
+  async kling3ImageToVideo(params: Kling3ImageToVideoParams): Promise<V2Acknowledgement | PriceQuote> {
+    this._requireImage(params.image, 'image', 'the first frame (a file path or a Buffer)');
+    this.logger.info('Image to video with Kling v3 Standard');
+    const formData = buildFormData({
+      prompt: params.prompt,
+      image: await this._loadImage(params.image),
+      end_image: params.endImage !== undefined ? await this._loadImage(params.endImage) : undefined,
+      negative_prompt: params.negativePrompt,
+      duration: params.duration,
+      generate_audio: params.generateAudio,
+      shot_type: params.shotType,
+      cfg_scale: params.cfgScale,
+      webhook_url: params.webhookUrl,
+    });
+    return this._submitAsync('Kling v3 Standard image to video', {
+      endpoint: ENDPOINTS.VIDEO_KLING_3_IMAGE,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.videoFrames,
+    });
+  }
+
+  /**
+   * Text to video with Seedance 2.0 (JSON), 480p or 720p, 4-15 seconds.
+   *
+   * @example
+   * const quote = await api.seedance2TextToVideo({ prompt: 'A red fox in snow', dryRun: true });
+   */
+  async seedance2TextToVideo(params: Seedance2TextToVideoParams & { dryRun: true }): Promise<PriceQuote>;
+  async seedance2TextToVideo(params: Seedance2TextToVideoParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async seedance2TextToVideo(params: Seedance2TextToVideoParams): Promise<V2Acknowledgement | PriceQuote>;
+  async seedance2TextToVideo(params: Seedance2TextToVideoParams): Promise<V2Acknowledgement | PriceQuote> {
+    this.logger.info('Text to video with Seedance 2.0');
+    return this._submitAsync('Seedance 2.0 text to video', {
+      endpoint: ENDPOINTS.VIDEO_SEEDANCE_2_TEXT,
+      json: definedOnly({
+        prompt: params.prompt,
+        aspect_ratio: params.aspectRatio,
+        resolution: params.resolution,
+        duration: params.duration,
+        generate_audio: params.generateAudio,
+        webhook_url: params.webhookUrl,
+      }),
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.json,
+    });
+  }
+
+  /**
+   * Image to video with Seedance 2.0 (multipart). Unlike 2.5, takes an aspect ratio.
+   *
+   * @example
+   * const ack = await api.seedance2ImageToVideo({ prompt: 'Waves roll in', image: './beach.png' });
+   */
+  async seedance2ImageToVideo(params: Seedance2ImageToVideoParams & { dryRun: true }): Promise<PriceQuote>;
+  async seedance2ImageToVideo(params: Seedance2ImageToVideoParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async seedance2ImageToVideo(params: Seedance2ImageToVideoParams): Promise<V2Acknowledgement | PriceQuote>;
+  async seedance2ImageToVideo(params: Seedance2ImageToVideoParams): Promise<V2Acknowledgement | PriceQuote> {
+    this._requireImage(params.image, 'image', 'the first frame (a file path or a Buffer)');
+    this.logger.info('Image to video with Seedance 2.0');
+    const formData = buildFormData({
+      prompt: params.prompt,
+      image: await this._loadImage(params.image),
+      end_image: params.endImage !== undefined ? await this._loadImage(params.endImage) : undefined,
+      aspect_ratio: params.aspectRatio,
+      resolution: params.resolution,
+      duration: params.duration,
+      generate_audio: params.generateAudio,
+      webhook_url: params.webhookUrl,
+    });
+    return this._submitAsync('Seedance 2.0 image to video', {
+      endpoint: ENDPOINTS.VIDEO_SEEDANCE_2_IMAGE,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.videoFrames,
+    });
+  }
+
+  /**
+   * Reference to video with Seedance 2.0 (multipart). Needs at least one
+   * reference image; address references as "@Image1".
+   *
+   * @example
+   * const ack = await api.seedance2ReferenceToVideo({ prompt: '@Image1 waves', referenceImages: ['./hero.png'] });
+   */
+  async seedance2ReferenceToVideo(params: Seedance2ReferenceToVideoParams & { dryRun: true }): Promise<PriceQuote>;
+  async seedance2ReferenceToVideo(params: Seedance2ReferenceToVideoParams & { dryRun?: false }): Promise<V2Acknowledgement>;
+  async seedance2ReferenceToVideo(params: Seedance2ReferenceToVideoParams): Promise<V2Acknowledgement | PriceQuote>;
+  async seedance2ReferenceToVideo(params: Seedance2ReferenceToVideoParams): Promise<V2Acknowledgement | PriceQuote> {
+    this.logger.info('Reference to video with Seedance 2.0');
+    const formData = buildFormData({
+      prompt: params.prompt,
+      reference_images: await this._loadImages(params.referenceImages),
+      reference_audios: await this._loadAudios(params.referenceAudios),
+      aspect_ratio: params.aspectRatio,
+      resolution: params.resolution,
+      duration: params.duration,
+      generate_audio: params.generateAudio,
+      webhook_url: params.webhookUrl,
+    });
+    return this._submitAsync('Seedance 2.0 reference to video', {
+      endpoint: ENDPOINTS.VIDEO_SEEDANCE_2_REFERENCE,
+      form: formData,
+      dryRun: params.dryRun,
+      timeoutMs: params.timeoutMs,
+      maxBodyBytes: BODY_LIMITS.videoReferences,
+    });
+  }
+
   /**
    * Get the status (and, when complete, the results) of an async generation.
    *
@@ -1962,6 +2835,38 @@ export type {
   Seedance25TextToVideoParams,
   Seedance25ImageToVideoParams,
   Seedance25ReferenceToVideoParams,
+  // added 2026-12-15 (3.0)
+  StyleTypeV2,
+  RemixV45Params,
+  RemixV46Params,
+  RemixV4Params,
+  RemixAutoParams,
+  DescribeV4Params,
+  DescribeV4Response,
+  V4JsonPrompt,
+  RemoveBackgroundParams,
+  RemoveObjectParams,
+  ReplaceBackgroundV45Params,
+  ReplaceBackgroundGptImage2Params,
+  NanoBanana2AspectRatio,
+  ReframeNanoBanana2Params,
+  ReframeNanoBanana2Response,
+  UpscaleNanoBananaProParams,
+  UpscaleTopazBloom2Params,
+  UpscaleTopazRedefineParams,
+  UpscaleTopazStandard2Params,
+  UpscaleTopazTextRefineParams,
+  UpscaleTopazWonder35Params,
+  UpscaleTopazWonder4Params,
+  VectorizeParams,
+  GenerateSvgGptParams,
+  Kling4Params,
+  Kling3TextToVideoParams,
+  Kling3ImageToVideoParams,
+  Seedance2Resolution,
+  Seedance2TextToVideoParams,
+  Seedance2ImageToVideoParams,
+  Seedance2ReferenceToVideoParams,
   V2Acknowledgement,
   GenerationKind,
   GeneratedImage,

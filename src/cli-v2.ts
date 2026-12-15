@@ -105,6 +105,43 @@ export interface V2CliOptions {
   generateAudio?: boolean;
   /** --wait overall timeout (ms). */
   waitTimeout?: string;
+  // ---- added 2026-12-15 (3.0) ----
+  imageWeight?: string;
+  /** --image-asset TYPE:ID[:COLLECTION]: an existing asset as the source. */
+  imageAsset?: string;
+  /** --reference-asset: existing assets as references. */
+  referenceAsset?: string[];
+  stylePreset?: string;
+  styleCodes?: string[];
+  styleReferenceImages?: string[];
+  backgroundReference?: string;
+  frames?: string[];
+  shotType?: string;
+  cfgScale?: string;
+  mode?: string;
+  shapeDensity?: string;
+  colorVariety?: string;
+  thinkingLevel?: string;
+  creativity?: string;
+  texture?: string;
+  /** commander's --no-color-preservation: true unless the flag is given. */
+  colorPreservation?: boolean;
+  autoprompt?: boolean;
+  detail?: boolean;
+  detailStrength?: string;
+  strength?: string;
+  sharpen?: string;
+  denoise?: string;
+  fixCompression?: string;
+  faceEnhancement?: boolean;
+  faceEnhancementStrength?: string;
+  faceEnhancementCreativity?: string;
+  subjectDetection?: string;
+  enhancementStrength?: string;
+  /** commander's --no-bbox: true unless the flag is given. */
+  bbox?: boolean;
+  styleDescriptions?: boolean;
+  tags?: boolean;
 }
 
 /**
@@ -272,6 +309,16 @@ export function parseIntOption(
   return n;
 }
 
+/** Parse an optional decimal CLI value (fractions allowed), rejecting anything that is not a finite number. */
+export function parseNumberOption(name: string, value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const trimmed = value.trim();
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(trimmed)) {
+    throw new Error(`${name} must be a number (got '${value}')`);
+  }
+  return Number(trimmed);
+}
+
 /** Parse --color-palette: a preset name, or a JSON `{ name }` / `{ members }` object. */
 export function parseColorPalette(value: string | undefined): V2ColorPalette | undefined {
   if (value === undefined) return undefined;
@@ -308,6 +355,11 @@ function maxImageBytesFor(operation: V2OperationKey): number {
   if (operation === 'generate-svg') return L.svgMaxFileBytes;
   if (operation === 'upscale-auto') return L.upscale.maxFileBytes;
   if (operation.startsWith('minimax-h3-')) return L.minimaxH3.maxFileBytes;
+  if (operation === 'inpaint-v3') return L.inpaint.maxFileBytes;
+  if (operation === 'describe-v4') return L.describeV4.maxFileBytes;
+  if (operation === 'remove-background') return L.removeBackground.maxFileBytes;
+  // Every other new operation documents 50MB per file (remix 4.5 / 4.6 document none; 50MB assumed).
+  if (!operation.startsWith('seedance-2-5-')) return 50 * 1024 * 1024;
   return L.seedance25.maxFileBytes;
 }
 
@@ -346,6 +398,9 @@ async function preflightV2Images(operation: V2OperationKey, options: V2CliOption
     ...(options.images || []),
     ...(options.referenceImages || []),
     ...(options.mask ? [options.mask] : []),
+    ...(options.backgroundReference ? [options.backgroundReference] : []),
+    ...(options.frames || []),
+    ...(options.styleReferenceImages || []),
   ];
   for (const file of files) {
     const { size } = await statInput(file, 'Image');
@@ -355,7 +410,11 @@ async function preflightV2Images(operation: V2OperationKey, options: V2CliOption
       );
     }
   }
-  const maxAudioBytes = operation.startsWith('minimax-h3-') ? L.minimaxH3.maxAudioBytes : L.seedance25.maxAudioBytes;
+  const maxAudioBytes = operation.startsWith('minimax-h3-')
+    ? L.minimaxH3.maxAudioBytes
+    : operation.startsWith('seedance-2-5-')
+      ? L.seedance25.maxAudioBytes
+      : L.seedance2.maxAudioBytes;
   for (const file of options.referenceAudios || []) {
     const { size } = await statInput(file, 'Audio');
     if (size > maxAudioBytes) {
@@ -502,23 +561,92 @@ function printQuote(quote: PriceQuote): void {
   }
 }
 
+/** Operations whose single `image` input is required. */
+const NEEDS_IMAGE: readonly string[] = [
+  'upscale-auto',
+  'inpaint-v3',
+  'remix-v4',
+  'remix-auto',
+  'describe-v4',
+  'remove-background',
+  'remove-object',
+  'replace-background-v45',
+  'replace-background-gpt-image-2',
+  'reframe-nano-banana-2',
+];
+
+/** Parsed numeric and structured options, ahead of validation. */
+interface ParsedV2Options {
+  numImages?: number;
+  seed?: number;
+  duration?: number;
+  colorPalette?: V2ColorPalette;
+  assets?: AssetIdentifier[];
+  imageAsset?: AssetIdentifier;
+  referenceAssets?: AssetIdentifier[];
+  imageWeight?: number;
+  cfgScale?: number;
+  shapeDensity?: number;
+  colorVariety?: number;
+  creativity?: number;
+  texture?: number;
+  detailStrength?: number;
+  strength?: number;
+  sharpen?: number;
+  denoise?: number;
+  fixCompression?: number;
+  faceEnhancementStrength?: number;
+  faceEnhancementCreativity?: number;
+}
+
+/** Parse every numeric and structured option a v2 command may carry. */
+function parseV2Options(options: V2CliOptions): ParsedV2Options {
+  return {
+    numImages: parseIntOption('--num-images', options.numImages),
+    seed: parseIntOption('--seed', options.seed),
+    duration: parseIntOption('--duration', options.duration),
+    colorPalette: parseColorPalette(options.colorPalette),
+    assets: parseAssets(options.asset),
+    imageAsset: parseAssets(options.imageAsset ? [options.imageAsset] : undefined)?.[0],
+    referenceAssets: parseAssets(options.referenceAsset),
+    imageWeight: parseIntOption('--image-weight', options.imageWeight),
+    cfgScale: parseNumberOption('--cfg-scale', options.cfgScale),
+    shapeDensity: parseNumberOption('--shape-density', options.shapeDensity),
+    colorVariety: parseNumberOption('--color-variety', options.colorVariety),
+    creativity: parseIntOption('--creativity', options.creativity),
+    texture: parseIntOption('--texture', options.texture),
+    detailStrength: parseNumberOption('--detail-strength', options.detailStrength),
+    strength: parseNumberOption('--strength', options.strength),
+    sharpen: parseNumberOption('--sharpen', options.sharpen),
+    denoise: parseNumberOption('--denoise', options.denoise),
+    fixCompression: parseNumberOption('--fix-compression', options.fixCompression),
+    faceEnhancementStrength: parseNumberOption('--face-enhancement-strength', options.faceEnhancementStrength),
+    faceEnhancementCreativity: parseNumberOption('--face-enhancement-creativity', options.faceEnhancementCreativity),
+  };
+}
+
 /** The validation view of a v2 command's options. */
 function toValidationParams(
   operation: V2OperationKey,
   options: V2CliOptions,
-  parsed: { numImages?: number; seed?: number; duration?: number; colorPalette?: V2ColorPalette; assets?: AssetIdentifier[] }
+  parsed: ParsedV2Options
 ): V2ValidationParams {
   const needsImage =
     operation.startsWith('precise-edit') ||
     operation.endsWith('-image-to-video') ||
-    operation === 'upscale-auto';
+    operation.startsWith('upscale-') ||
+    NEEDS_IMAGE.includes(operation) ||
+    ((operation === 'remix-v46' || operation === 'remix-v45' || operation === 'vectorize') && !parsed.imageAsset);
+  // The edit / remix commands pass uppercase 2.x values through; validate them as the API receives them.
+  const lowered = operation === 'inpaint-v3';
+  const low = (v: string | undefined) => (lowered && v !== undefined ? v.toLowerCase() : v);
   return {
     prompt: options.prompt,
     numImages: parsed.numImages,
     seed: parsed.seed,
-    magicPrompt: options.magicPrompt,
+    magicPrompt: low(options.magicPrompt),
     resolution: options.resolution,
-    renderingSpeed: options.renderingSpeed,
+    renderingSpeed: low(options.renderingSpeed),
     aspectRatio: options.aspectRatio,
     outputResolution: options.outputResolution,
     customModelUri: options.model,
@@ -532,14 +660,40 @@ function toValidationParams(
     contextWindow: options.contextWindow,
     negativePrompt: options.negativePrompt,
     resolutionTier: options.resolutionTier,
-    styleType: options.styleType,
+    styleType: low(options.styleType),
     colorPalette: parsed.colorPalette,
     imageAssetIdentifiers: parsed.assets,
     duration: parsed.duration,
     promptExpansionMode: options.promptExpansionMode,
     upscaleFactor: options.upscaleFactor,
     webhookUrl: options.webhookUrl,
-    hasImage: needsImage ? options.image !== undefined : undefined,
+    hasImage: needsImage ? options.image !== undefined : options.image !== undefined ? true : undefined,
+    imageWeight: parsed.imageWeight,
+    imageAssetIdentifier: parsed.imageAsset,
+    referenceImageAssetIdentifiers: parsed.referenceAssets,
+    styleReferenceImageCount: options.styleReferenceImages?.length,
+    stylePreset: low(options.stylePreset),
+    styleCodes: options.styleCodes,
+    hasBackgroundReference: operation === 'replace-background-v45' ? options.backgroundReference !== undefined : undefined,
+    frameCount: options.frames?.length,
+    shotType: options.shotType,
+    cfgScale: parsed.cfgScale,
+    mode: options.mode,
+    shapeDensity: parsed.shapeDensity,
+    colorVariety: parsed.colorVariety,
+    thinkingLevel: options.thinkingLevel,
+    creativity: parsed.creativity,
+    texture: parsed.texture,
+    detailStrength: parsed.detailStrength,
+    strength: parsed.strength,
+    sharpen: parsed.sharpen,
+    denoise: parsed.denoise,
+    fixCompression: parsed.fixCompression,
+    faceEnhancement: options.faceEnhancement,
+    faceEnhancementStrength: parsed.faceEnhancementStrength,
+    faceEnhancementCreativity: parsed.faceEnhancementCreativity,
+    subjectDetection: options.subjectDetection,
+    enhancementStrength: options.enhancementStrength,
   };
 }
 
@@ -557,17 +711,16 @@ export async function executeV2(
   try {
     setLogLevel(globalOptions.logLevel);
 
-    const numImages = parseIntOption('--num-images', options.numImages);
-    const seed = parseIntOption('--seed', options.seed);
+    const parsed = parseV2Options(options);
+    const { numImages, seed, colorPalette } = parsed;
     const timeoutMs = parseIntOption('--timeout', options.timeout, 1, MAX_TIMER_MS);
     const pollInterval = parseIntOption('--poll-interval', options.pollInterval, 1, MAX_TIMER_MS) ?? 2000;
-    const colorPalette = parseColorPalette(options.colorPalette);
 
     if (options.wait && !options.async) {
       throw new Error('--wait requires --async (synchronous requests already wait)');
     }
 
-    validateV2Params(operation, toValidationParams(operation, options, { numImages, seed, colorPalette }));
+    validateV2Params(operation, toValidationParams(operation, options, parsed));
     await preflightV2Images(operation, options);
 
     const apiKey = getIdeogramApiKey(globalOptions.apiKey || null);
@@ -676,6 +829,80 @@ export async function executeV2(
               : await api.preciseEditV45(params);
           break;
         }
+        case 'inpaint-v3':
+          result = await api.edit({
+            ...common,
+            ...delivery,
+            image: options.image as string,
+            mask: options.mask as string,
+            renderingSpeed: options.renderingSpeed,
+            styleType: options.styleType,
+            stylePreset: options.stylePreset,
+            styleCodes: options.styleCodes,
+            styleReferenceImages: options.styleReferenceImages,
+          });
+          break;
+        case 'remix-v46':
+        case 'remix-v45': {
+          const params = {
+            ...common,
+            ...delivery,
+            magicPrompt: undefined,
+            image: options.image,
+            imageAssetIdentifier: parsed.imageAsset,
+            referenceImages: options.referenceImages,
+            referenceImageAssetIdentifiers: parsed.referenceAssets,
+            imageWeight: parsed.imageWeight,
+            size: options.size,
+            quality: options.quality,
+          };
+          result = operation === 'remix-v46' ? await api.remixV46(params) : await api.remixV45(params);
+          break;
+        }
+        case 'remix-v4':
+          result = await api.remixV4({
+            ...common,
+            ...delivery,
+            image: options.image as string,
+            imageWeight: parsed.imageWeight,
+            resolution: options.resolution,
+            renderingSpeed: options.renderingSpeed,
+          });
+          break;
+        case 'remix-auto':
+          result = await api.remixAuto({
+            ...common,
+            ...delivery,
+            image: options.image as string,
+            imageWeight: parsed.imageWeight,
+            negativePrompt: options.negativePrompt,
+            resolution: options.resolution,
+            aspectRatio: options.aspectRatio,
+            resolutionTier: options.resolutionTier,
+            stylePreset: options.stylePreset,
+            colorPalette,
+            styleCodes: options.styleCodes,
+            styleType: options.styleType,
+          });
+          break;
+        case 'remove-background':
+          result = await api.removeBackground({
+            image: options.image as string,
+            private: options.private,
+            async: options.async,
+            dryRun: options.dryRun,
+            timeoutMs,
+          });
+          break;
+        case 'upscale-nano-banana-pro':
+        case 'upscale-topaz-bloom-2':
+        case 'upscale-topaz-redefine':
+        case 'upscale-topaz-standard-2':
+        case 'upscale-topaz-text-refine':
+        case 'upscale-topaz-wonder-3-5':
+        case 'upscale-topaz-wonder-4':
+          result = await runModelUpscale(api, operation, options, parsed, timeoutMs);
+          break;
         default:
           throw new Error(`${operation} is not a synchronous image operation`);
       }
@@ -703,7 +930,7 @@ export async function executeV2(
     }
 
     const parameters = { ...options };
-    const name = options.prompt ?? 'upscale';
+    const name = options.prompt ?? (operation === 'upscale-auto' ? 'upscale' : operation);
     if (rawOnly) {
       await saveRawResult(result, operation, name, globalOptions.outputDir, parameters);
     }
@@ -761,15 +988,13 @@ export async function executeAsyncV2(
   try {
     setLogLevel(globalOptions.logLevel);
 
-    const numImages = parseIntOption('--num-images', options.numImages);
-    const seed = parseIntOption('--seed', options.seed);
-    const duration = parseIntOption('--duration', options.duration);
+    const parsed = parseV2Options(options);
+    const { numImages, seed, duration, assets } = parsed;
     const timeoutMs = parseIntOption('--timeout', options.timeout, 1, MAX_TIMER_MS);
     const pollInterval = parseIntOption('--poll-interval', options.pollInterval, 1, MAX_TIMER_MS) ?? 5000;
     const waitTimeout = parseIntOption('--wait-timeout', options.waitTimeout, 1, MAX_TIMER_MS) ?? 1800000;
-    const assets = parseAssets(options.asset);
 
-    validateV2Params(operation, toValidationParams(operation, options, { numImages, seed, duration, assets }));
+    validateV2Params(operation, toValidationParams(operation, options, parsed));
     await preflightV2Images(operation, options);
 
     const apiKey = getIdeogramApiKey(globalOptions.apiKey || null);
@@ -849,6 +1074,126 @@ export async function executeAsyncV2(
             generateAudio: options.generateAudio,
           });
           break;
+        case 'remove-object':
+          result = await api.removeObject({
+            image: options.image as string,
+            mask: options.mask as string,
+            seed,
+            dryRun: options.dryRun,
+            timeoutMs,
+          });
+          break;
+        case 'replace-background-v45':
+          result = await api.replaceBackgroundV45({
+            image: options.image as string,
+            backgroundReference: options.backgroundReference as string,
+            numImages,
+            private: options.private,
+            webhookUrl: options.webhookUrl,
+            dryRun: options.dryRun,
+            timeoutMs,
+          });
+          break;
+        case 'replace-background-gpt-image-2':
+          result = await api.replaceBackgroundGptImage2({
+            ...base,
+            image: options.image as string,
+            quality: options.quality,
+            numImages,
+            private: options.private,
+          });
+          break;
+        case 'reframe-nano-banana-2':
+          result = await api.reframeNanoBanana2({
+            image: options.image as string,
+            aspectRatio: options.aspectRatio as string,
+            numImages,
+            dryRun: options.dryRun,
+            timeoutMs,
+          });
+          break;
+        case 'vectorize':
+          result = await api.vectorize({
+            image: options.image,
+            imageAssetIdentifier: parsed.imageAsset,
+            mode: options.mode,
+            shapeDensity: parsed.shapeDensity,
+            colorVariety: parsed.colorVariety,
+            useGradient: options.gradient === false ? false : undefined,
+            private: options.private,
+            targetCollectionId: options.targetCollection,
+            webhookUrl: options.webhookUrl,
+            dryRun: options.dryRun,
+            timeoutMs,
+          });
+          break;
+        case 'generate-svg-gpt-image-2-6-flare':
+        case 'generate-svg-gpt-image-2-6-sunburst': {
+          const params = {
+            ...base,
+            aspectRatio: options.aspectRatio,
+            quality: options.quality,
+            thinkingLevel: options.thinkingLevel,
+            numImages,
+            seed,
+            private: options.private,
+            targetCollectionId: options.targetCollection,
+          };
+          result =
+            operation === 'generate-svg-gpt-image-2-6-flare'
+              ? await api.generateSvgGptImage26Flare(params)
+              : await api.generateSvgGptImage26Sunburst(params);
+          break;
+        }
+        case 'kling-4':
+          result = await api.kling4({
+            ...video,
+            frames: options.frames,
+            referenceImages: options.referenceImages,
+            aspectRatio: options.aspectRatio,
+          });
+          break;
+        case 'kling-3-text-to-video':
+        case 'kling-3-image-to-video': {
+          const kling = {
+            ...base,
+            duration,
+            negativePrompt: options.negativePrompt,
+            generateAudio: options.generateAudio,
+            shotType: options.shotType,
+            cfgScale: parsed.cfgScale,
+          };
+          result =
+            operation === 'kling-3-text-to-video'
+              ? await api.kling3TextToVideo({ ...kling, aspectRatio: options.aspectRatio })
+              : await api.kling3ImageToVideo({ ...kling, image: options.image as string, endImage: options.endImage });
+          break;
+        }
+        case 'seedance-2-text-to-video':
+          result = await api.seedance2TextToVideo({
+            ...video,
+            aspectRatio: options.aspectRatio,
+            generateAudio: options.generateAudio,
+          });
+          break;
+        case 'seedance-2-image-to-video':
+          result = await api.seedance2ImageToVideo({
+            ...video,
+            image: options.image as string,
+            endImage: options.endImage,
+            aspectRatio: options.aspectRatio,
+            generateAudio: options.generateAudio,
+          });
+          break;
+        case 'seedance-2-reference-to-video':
+          result = await api.seedance2ReferenceToVideo({
+            ...video,
+            aspectRatio: options.aspectRatio,
+            referenceImages: options.referenceImages,
+            referenceAudios: options.referenceAudios,
+            generateAudio: options.generateAudio,
+          });
+          break;
         default:
           throw new Error(`${operation} is not an asynchronous operation`);
       }
@@ -873,7 +1218,7 @@ export async function executeAsyncV2(
     if (dryRunIgnored) warnDryRunBilled(rawOnly ? 'raw' : options.wait ? 'saved' : 'listed');
 
     if (rawOnly) {
-      await saveRawResult(result, operation, options.prompt, globalOptions.outputDir, { ...options });
+      await saveRawResult(result, operation, options.prompt ?? operation, globalOptions.outputDir, { ...options });
     }
     console.log(`Generation accepted: ${serverText(result.generation_id)}`);
     if (options.webhookUrl) {
@@ -884,7 +1229,7 @@ export async function executeAsyncV2(
     if (options.wait) {
       submittedHere = true;
       const done = await waitWithSpinner(api, result.generation_id, pollInterval, waitTimeout);
-      await saveV2Results(done.data || [], operation, options.prompt, globalOptions.outputDir, {
+      await saveV2Results(done.data || [], operation, options.prompt ?? operation, globalOptions.outputDir, {
         rawResponse: done,
         generationId: result.generation_id,
         usageCostUsdMicros: done.usage_cost_usd_micros,
@@ -895,6 +1240,130 @@ export async function executeAsyncV2(
     console.log('\n✓ Done!\n');
   } catch (error) {
     reportCommandError(toError(error), { submittedHere });
+    process.exit(1);
+  }
+}
+
+/** Call the model upscaler a command names. */
+async function runModelUpscale(
+  api: IdeogramAPI,
+  operation: V2OperationKey,
+  options: V2CliOptions,
+  parsed: ParsedV2Options,
+  timeoutMs: number | undefined
+): Promise<UpscaleResponse | PriceQuote> {
+  const base = {
+    image: options.image as string,
+    async: options.async,
+    webhookUrl: options.webhookUrl,
+    dryRun: options.dryRun,
+    timeoutMs,
+  };
+  const face = {
+    sharpen: parsed.sharpen,
+    denoise: parsed.denoise,
+    faceEnhancement: options.faceEnhancement,
+    faceEnhancementStrength: parsed.faceEnhancementStrength,
+    faceEnhancementCreativity: parsed.faceEnhancementCreativity,
+    subjectDetection: options.subjectDetection,
+  };
+  switch (operation) {
+    case 'upscale-nano-banana-pro':
+      return api.upscaleNanoBananaPro({ ...base, prompt: options.prompt, resolutionTier: options.resolutionTier });
+    case 'upscale-topaz-bloom-2':
+      return api.upscaleTopazBloom2({
+        ...base,
+        upscaleFactor: options.upscaleFactor,
+        prompt: options.prompt,
+        creativity: parsed.creativity,
+        // commander sets colorPreservation=true unless --no-color-preservation; send only the opt-out.
+        colorPreservation: options.colorPreservation === false ? false : undefined,
+        seed: parsed.seed,
+      });
+    case 'upscale-topaz-redefine':
+      return api.upscaleTopazRedefine({
+        ...base,
+        ...face,
+        upscaleFactor: options.upscaleFactor,
+        prompt: options.prompt,
+        creativity: parsed.creativity,
+        autoprompt: options.autoprompt,
+        texture: parsed.texture,
+        detail: options.detail,
+        detailStrength: parsed.detailStrength,
+        seed: parsed.seed,
+      });
+    case 'upscale-topaz-standard-2':
+    case 'upscale-topaz-text-refine': {
+      const params = {
+        ...base,
+        ...face,
+        upscaleFactor: options.upscaleFactor,
+        strength: parsed.strength,
+        fixCompression: parsed.fixCompression,
+      };
+      return operation === 'upscale-topaz-standard-2'
+        ? api.upscaleTopazStandard2(params)
+        : api.upscaleTopazTextRefine(params);
+    }
+    case 'upscale-topaz-wonder-3-5':
+      return api.upscaleTopazWonder35({
+        ...base,
+        upscaleFactor: options.upscaleFactor,
+        enhancementStrength: options.enhancementStrength,
+        seed: parsed.seed,
+      });
+    case 'upscale-topaz-wonder-4':
+      return api.upscaleTopazWonder4({ ...base, upscaleFactor: options.upscaleFactor });
+    default:
+      throw new Error(`${operation} is not a model upscaler`);
+  }
+}
+
+/**
+ * Execute describe-v4: describe an image as a structured Ideogram 4.0 prompt,
+ * print it, and save it as JSON. Billed per call; there is no dry run.
+ */
+export async function executeDescribeV4(options: V2CliOptions, globalOptions: GlobalOptions): Promise<void> {
+  try {
+    setLogLevel(globalOptions.logLevel);
+    if (options.dryRun) {
+      throw new Error('describe-v4 has no dry run: the endpoint ignores dry_run and bills the request');
+    }
+    const timeoutMs = parseIntOption('--timeout', options.timeout, 1, MAX_TIMER_MS);
+    validateV2Params('describe-v4', { hasImage: options.image !== undefined });
+    await preflightV2Images('describe-v4', options);
+    const api = new IdeogramAPI(getIdeogramApiKey(globalOptions.apiKey || null), undefined, globalOptions.logLevel);
+    const spinner = createSpinner('Describing image...');
+    spinner.start();
+    let result;
+    try {
+      result = await api.describeV4({
+        image: options.image as string,
+        // commander sets bbox=true unless --no-bbox; send only the opt-out.
+        includeBbox: options.bbox === false ? false : undefined,
+        includeStyleDescriptions: options.styleDescriptions,
+        includeTags: options.tags,
+        timeoutMs,
+      });
+      spinner.stop('✓ Described\n');
+    } catch (error) {
+      spinner.stop('✗ Describe failed\n');
+      throw error;
+    }
+    console.log(sanitizeServerText(JSON.stringify(result.json_prompt, null, 2), { keepNewlines: true }));
+    const outputDir = path.join(globalOptions.outputDir, 'describe-v4');
+    await ensureDirectory(outputDir);
+    const target = await claimPath(path.join(outputDir, generateFilename(path.basename(options.image as string), 'json')));
+    await saveMetadata(target, {
+      operation: 'describe-v4',
+      timestamp: new Date().toISOString(),
+      parameters: { ...options },
+      response: result,
+    });
+    console.log(`\n✓ Saved: ${target}\n`);
+  } catch (error) {
+    reportCommandError(toError(error));
     process.exit(1);
   }
 }

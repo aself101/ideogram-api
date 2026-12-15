@@ -27,6 +27,10 @@ export const API_VERSION = 'v1';
 /** Ideogram API endpoint paths, relative to BASE_URL. */
 export const ENDPOINTS = {
     GENERATE_V3: `/${API_VERSION}/ideogram-v3/generate`,
+    /**
+     * Deprecated by Ideogram on 2026-04-29 and no longer called: since 3.0,
+     * edit() posts to INPAINT_V3. Kept so code that reads it still resolves.
+     */
     EDIT_V3: `/${API_VERSION}/ideogram-v3/edit`,
     REMIX_V3: `/${API_VERSION}/ideogram-v3/remix`,
     REFRAME_V3: `/${API_VERSION}/ideogram-v3/reframe`,
@@ -50,6 +54,34 @@ export const ENDPOINTS = {
     VIDEO_SEEDANCE_25_TEXT: '/v2/video/generate/seedance-2-5-text-to-video',
     VIDEO_SEEDANCE_25_IMAGE: '/v2/video/generate/seedance-2-5-image-to-video',
     VIDEO_SEEDANCE_25_REFERENCE: '/v2/video/generate/seedance-2-5-reference-to-video',
+    // Added 2026-12-15 (3.0), from the v2 OpenAPI document as published that day.
+    INPAINT_V3: '/v2/image/inpaint/ideogram-3',
+    REMIX_V46: '/v2/image/remix/ideogram-4-6',
+    REMIX_V45: '/v2/image/remix/ideogram-4-5',
+    REMIX_V4: '/v2/image/remix/ideogram-4',
+    REMIX_AUTO: '/v2/image/remix/auto',
+    DESCRIBE_V4: '/v2/image/describe/ideogram-4',
+    REMOVE_BACKGROUND: '/v2/image/remove-background/ideogram-1',
+    REMOVE_OBJECT: '/v2/image/remove-object/ideogram-1',
+    REPLACE_BACKGROUND_V45: '/v2/image/replace-background/ideogram-4-5',
+    REPLACE_BACKGROUND_GPT_IMAGE_2: '/v2/image/replace-background/gpt-image-2',
+    REFRAME_NANO_BANANA_2: '/v2/image/reframe/nano-banana-2',
+    UPSCALE_NANO_BANANA_PRO: '/v2/image/upscale/nano-banana-pro',
+    UPSCALE_TOPAZ_BLOOM_2: '/v2/image/upscale/topaz-bloom-2',
+    UPSCALE_TOPAZ_REDEFINE: '/v2/image/upscale/topaz-redefine',
+    UPSCALE_TOPAZ_STANDARD_2: '/v2/image/upscale/topaz-standard-2',
+    UPSCALE_TOPAZ_TEXT_REFINE: '/v2/image/upscale/topaz-text-refine',
+    UPSCALE_TOPAZ_WONDER_3_5: '/v2/image/upscale/topaz-wonder-3-5',
+    UPSCALE_TOPAZ_WONDER_4: '/v2/image/upscale/topaz-wonder-4',
+    VECTORIZE: '/v2/svg/vectorize/ideogram-vector-1',
+    GENERATE_SVG_GPT_IMAGE_2_6_FLARE: '/v2/svg/generate/gpt-image-2-6-flare',
+    GENERATE_SVG_GPT_IMAGE_2_6_SUNBURST: '/v2/svg/generate/gpt-image-2-6-sunburst',
+    VIDEO_KLING_4: '/v2/video/generate/kling-4',
+    VIDEO_KLING_3_TEXT: '/v2/video/generate/kling-3-standard-text-to-video',
+    VIDEO_KLING_3_IMAGE: '/v2/video/generate/kling-3-standard-image-to-video',
+    VIDEO_SEEDANCE_2_TEXT: '/v2/video/generate/seedance-2-text-to-video',
+    VIDEO_SEEDANCE_2_IMAGE: '/v2/video/generate/seedance-2-image-to-video',
+    VIDEO_SEEDANCE_2_REFERENCE: '/v2/video/generate/seedance-2-reference-to-video',
     GENERATIONS: '/v2/generations',
 };
 /** Valid resolutions for Ideogram 3.0. */
@@ -160,8 +192,63 @@ export const MINIMAX_H3_RESOLUTIONS = ['480P', '768P', '2K', '4K'];
 export const MINIMAX_H3_PROMPT_EXPANSION_MODES = ['disabled', 'fast', 'balanced', 'quality'];
 /** Aspect ratios for Seedance 2.5 video. */
 export const SEEDANCE_25_ASPECT_RATIOS = ['auto', '21x9', '16x9', '4x3', '1x1', '3x4', '9x16'];
-/** Resolution tiers for Seedance 2.5 video. */
-export const SEEDANCE_25_RESOLUTIONS = ['480p', '720p', '1080p'];
+/** Resolution tiers for Seedance 2.5 video ('4k' added by Ideogram after 2026-11-22; seen 2026-12-15). */
+export const SEEDANCE_25_RESOLUTIONS = ['480p', '720p', '1080p', '4k'];
+// ---- Added 2026-12-15 (3.0). Values from the v2 OpenAPI document of that date;
+// where a rule came from a live dry run instead, the comment says so. ----
+/** v2 style presets: the v1 STYLE_PRESETS, lowercase (inpaint, remix auto). */
+export const V2_STYLE_PRESETS = STYLE_PRESETS.map((p) => p.toLowerCase());
+/** Style types on the v2 Ideogram 3.0 endpoints (inpaint); same values as AUTO_STYLE_TYPES. */
+export const V2_STYLE_TYPES = ['auto', 'general', 'realistic', 'design', 'custom', 'fiction', 'stylized'];
+/** Quality for remix 4.5 / 4.6 and GPT Image 2 background replacement. */
+export const REMIX_QUALITIES = ['low', 'medium', 'high'];
+/** Named sizes for remix 4.6 (besides an exact 'WIDTHxHEIGHT'). 4.5 has only 'source'. */
+export const REMIX_V46_SIZES = ['source', 'source_4k'];
+/** Resolution tiers for remix auto (no 4k, unlike generate auto). */
+export const REMIX_AUTO_RESOLUTION_TIERS = ['1k', '2k'];
+/** The upscale models the v2 API offers besides 'auto' (each is its own endpoint and method). */
+export const UPSCALE_MODELS = [
+    'nano-banana-pro',
+    'topaz-bloom-2',
+    'topaz-redefine',
+    'topaz-standard-2',
+    'topaz-text-refine',
+    'topaz-wonder-3-5',
+    'topaz-wonder-4',
+];
+/** Nano Banana Pro upscale tiers (uppercase, as the API spells them). */
+export const NANO_BANANA_PRO_RESOLUTION_TIERS = ['1K', '2K', '4K'];
+/** Topaz: where enhancements apply. */
+export const TOPAZ_SUBJECT_DETECTION = ['all', 'foreground', 'background'];
+/** Topaz Wonder 3.5 enhancement strengths. */
+export const TOPAZ_WONDER_3_5_STRENGTHS = ['low', 'medium', 'high'];
+/** Topaz Wonder 4 factors: no x8 (dry run 2026-12-15: 400 "'x8' is not one of ['x2', 'x4']"). */
+export const TOPAZ_WONDER_4_UPSCALE_FACTORS = ['x2', 'x4'];
+/** Vectorizer detail modes. */
+export const VECTORIZE_MODES = ['simple', 'detailed', 'auto'];
+/** GPT Image 2.6 Flare / Sunburst SVG rendering effort. */
+export const GPT_SVG_QUALITIES = ['auto', 'low', 'medium', 'high', 'xhigh', 'max'];
+/** GPT Image 2.6 Flare / Sunburst SVG planning effort. */
+export const GPT_SVG_THINKING_LEVELS = ['low', 'medium', 'high'];
+/**
+ * Nano Banana 2 reframe aspect ratios. Written 'W:H' with a colon, unlike the
+ * other v2 'WxH' ratios ('16x9' is rejected with a 400).
+ */
+export const NANO_BANANA_2_REFRAME_ASPECT_RATIOS = [
+    '1:1', '3:2', '2:3', '4:3', '3:4', '5:4', '4:5', '16:9', '9:16', '21:9', '4:1', '1:4', '8:1', '1:8',
+];
+/** Kling 4.0 aspect ratios. */
+export const KLING_4_ASPECT_RATIOS = ['16x9', '9x16', '1x1', '21x9'];
+/** Kling 4.0 resolution tiers. */
+export const KLING_4_RESOLUTIONS = ['720p', '1080p'];
+/** Kling v3 Standard aspect ratios (text to video). */
+export const KLING_3_ASPECT_RATIOS = ['16x9', '9x16', '1x1'];
+/** Kling v3 Standard shot types. */
+export const KLING_3_SHOT_TYPES = ['customize', 'intelligent'];
+/** Seedance 2.0 aspect ratios (same as 2.5). */
+export const SEEDANCE_2_ASPECT_RATIOS = SEEDANCE_25_ASPECT_RATIOS;
+/** Seedance 2.0 resolution tiers (no 1080p: dry run 2026-12-15 answered 400). */
+export const SEEDANCE_2_RESOLUTIONS = ['480p', '720p'];
 const MiB = 1024 * 1024;
 /** Documented v2 limits (counts in files, sizes in bytes, areas in pixels). */
 export const V2_LIMITS = {
@@ -213,6 +300,32 @@ export const V2_LIMITS = {
         maxFileBytes: 50 * MiB,
         maxAudioBytes: 15 * MiB,
     },
+    /** Ideogram 3.0 inpaint (edit()): source and mask max 25MB; style references max 10. */
+    inpaint: { maxFileBytes: 25 * MiB, maxStyleReferenceImages: 10 },
+    /** Remix 4.5 / 4.6: up to 4 references. 4.0 and auto document 50MB sources. */
+    remix: { maxReferenceImages: 4, maxFileBytes: 50 * MiB, imageWeight: { min: 1, max: 100 } },
+    describeV4: { maxFileBytes: 10 * MiB },
+    removeBackground: { maxFileBytes: 25 * MiB },
+    removeObject: { maxFileBytes: 50 * MiB },
+    replaceBackground: { maxFileBytes: 50 * MiB, gptPromptMaxLength: 4000, v45MaxImages: 4 },
+    reframeNanoBanana2: { maxFileBytes: 50 * MiB, maxImages: 4 },
+    upscaleModels: {
+        maxFileBytes: 50 * MiB,
+        nanoBananaProPromptMaxLength: 2000,
+        topazPromptMaxLength: 1024,
+        creativity: { min: 1, max: 9 },
+        texture: { min: 1, max: 5 },
+    },
+    vectorize: { maxFileBytes: 50 * MiB, shapeDensity: { min: 1, max: 16 }, colorVariety: { min: 1, max: 8 } },
+    gptSvg: { promptMaxLength: 9500 },
+    kling4: { promptMaxLength: 11000, maxFrames: 10, maxReferenceImages: 10, duration: { min: 3, max: 30 }, maxFileBytes: 50 * MiB },
+    kling3: { promptMaxLength: 2000, duration: { min: 3, max: 15 }, maxFileBytes: 50 * MiB },
+    seedance2: {
+        promptMaxLength: 2000,
+        duration: { min: 4, max: 15 },
+        maxFileBytes: 50 * MiB,
+        maxAudioBytes: 15 * MiB,
+    },
     /** Area bound for a 4.5 edit / exact size: 2048x2048. */
     maxEditPixels: 4194304,
     minSide: 256,
@@ -220,14 +333,58 @@ export const V2_LIMITS = {
 };
 /** Prompt length limit for a v2 operation. */
 function promptMaxLengthFor(operation) {
-    if (operation === 'generate-svg')
-        return V2_LIMITS.svg.promptMaxLength;
+    const L = V2_LIMITS;
+    if (operation === 'generate-svg' || operation.startsWith('generate-svg-gpt-'))
+        return L.svg.promptMaxLength;
     if (operation.startsWith('minimax-h3-'))
-        return V2_LIMITS.minimaxH3.promptMaxLength;
+        return L.minimaxH3.promptMaxLength;
     if (operation.startsWith('seedance-2-5-'))
-        return V2_LIMITS.seedance25.promptMaxLength;
-    return V2_LIMITS.promptMaxLength;
+        return L.seedance25.promptMaxLength;
+    if (operation.startsWith('seedance-2-'))
+        return L.seedance2.promptMaxLength;
+    if (operation === 'kling-4')
+        return L.kling4.promptMaxLength;
+    if (operation.startsWith('kling-3-'))
+        return L.kling3.promptMaxLength;
+    if (operation === 'replace-background-gpt-image-2')
+        return L.replaceBackground.gptPromptMaxLength;
+    if (operation === 'upscale-nano-banana-pro')
+        return L.upscaleModels.nanoBananaProPromptMaxLength;
+    if (operation === 'upscale-topaz-bloom-2' || operation === 'upscale-topaz-redefine') {
+        return L.upscaleModels.topazPromptMaxLength;
+    }
+    return L.promptMaxLength;
 }
+/** Operations that take no prompt at all. */
+const NO_PROMPT_OPERATIONS = [
+    'upscale-auto',
+    'describe-v4',
+    'remove-background',
+    'remove-object',
+    'replace-background-v45',
+    'reframe-nano-banana-2',
+    'vectorize',
+    'upscale-topaz-standard-2',
+    'upscale-topaz-text-refine',
+    'upscale-topaz-wonder-3-5',
+    'upscale-topaz-wonder-4',
+];
+/** Operations whose prompt is optional guidance. */
+const OPTIONAL_PROMPT_OPERATIONS = [
+    'upscale-nano-banana-pro',
+    'upscale-topaz-bloom-2',
+    'upscale-topaz-redefine',
+];
+/** Operations that accept no webhook URL. */
+const NO_WEBHOOK_OPERATIONS = [
+    'generate-auto',
+    'describe-v4',
+    'remove-background',
+    'remove-object',
+    'reframe-nano-banana-2',
+];
+/** Operations whose num_images tops out at 4 rather than 8. */
+const MAX_FOUR_IMAGES_OPERATIONS = ['replace-background-v45', 'reframe-nano-banana-2'];
 /**
  * Membership test for a literal tuple: `list.includes(x)` rejects a plain string argument.
  *
@@ -249,6 +406,29 @@ function checkEnum(name, value, allowed) {
 function checkIntRange(name, value, min, max) {
     if (value !== undefined && (!Number.isInteger(value) || value < min || value > max)) {
         throw new Error(`${name} must be an integer between ${min} and ${max}`);
+    }
+}
+/** A finite number in [min, max] (fractions allowed). */
+function checkNumberRange(name, value, min, max) {
+    if (value !== undefined && (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max)) {
+        throw new Error(`${name} must be a number between ${min} and ${max}`);
+    }
+}
+/** Validate an asset identifier's shape (type, id, optional 22-character collection id). */
+function checkAssetIdentifier(id) {
+    checkEnum('asset_type', id?.asset_type ?? '(missing)', ASSET_TYPES);
+    if (!id?.asset_id)
+        throw new Error('Every image asset identifier needs an asset_id');
+    if (id.collection_id !== undefined && !/^[A-Za-z0-9_-]{22}$/.test(id.collection_id)) {
+        throw new Error(`Invalid collection_id '${id.collection_id}' (22 URL-safe base64 characters)`);
+    }
+}
+/** Style presets and codes as the v2 Ideogram 3.0-style endpoints take them. */
+function checkStyle(params) {
+    checkEnum('style preset', params.stylePreset, V2_STYLE_PRESETS);
+    for (const code of params.styleCodes ?? []) {
+        if (!/^[0-9a-fA-F]{8}$/.test(code))
+            throw new Error(`Invalid style code '${code}' (8 hexadecimal characters)`);
     }
 }
 function parseDims(value) {
@@ -426,6 +606,34 @@ export const V2_OPERATION_KEYS = [
     'seedance-2-5-text-to-video',
     'seedance-2-5-image-to-video',
     'seedance-2-5-reference-to-video',
+    // added 2026-12-15 (3.0)
+    'inpaint-v3',
+    'remix-v46',
+    'remix-v45',
+    'remix-v4',
+    'remix-auto',
+    'describe-v4',
+    'remove-background',
+    'remove-object',
+    'replace-background-v45',
+    'replace-background-gpt-image-2',
+    'reframe-nano-banana-2',
+    'upscale-nano-banana-pro',
+    'upscale-topaz-bloom-2',
+    'upscale-topaz-redefine',
+    'upscale-topaz-standard-2',
+    'upscale-topaz-text-refine',
+    'upscale-topaz-wonder-3-5',
+    'upscale-topaz-wonder-4',
+    'vectorize',
+    'generate-svg-gpt-image-2-6-flare',
+    'generate-svg-gpt-image-2-6-sunburst',
+    'kling-4',
+    'kling-3-text-to-video',
+    'kling-3-image-to-video',
+    'seedance-2-text-to-video',
+    'seedance-2-image-to-video',
+    'seedance-2-reference-to-video',
 ];
 /**
  * Validate parameters for a v2 operation against the documented rules.
@@ -450,20 +658,24 @@ export function validateV2Params(operation, params) {
     if (!V2_OPERATION_KEYS.includes(operation)) {
         throw new Error(`Unknown v2 operation '${String(operation)}'. Valid: ${V2_OPERATION_KEYS.join(', ')}`);
     }
-    // Every v2 operation takes a prompt except the upscaler.
-    if (operation !== 'upscale-auto') {
-        if (!params.prompt || typeof params.prompt !== 'string') {
-            throw new Error(`Prompt is required and must be a string: pass the prompt text as a non-empty string (got ${describeValue(params.prompt)})`);
-        }
-        const promptMax = promptMaxLengthFor(operation);
-        if (params.prompt.length > promptMax) {
-            throw new Error(`Prompt exceeds maximum length of ${promptMax} characters`);
+    // Most v2 operations take a prompt; a few take none, and some upscalers take optional guidance.
+    if (!NO_PROMPT_OPERATIONS.includes(operation)) {
+        const optional = OPTIONAL_PROMPT_OPERATIONS.includes(operation);
+        if (!(optional && params.prompt === undefined)) {
+            if (!params.prompt || typeof params.prompt !== 'string') {
+                throw new Error(`Prompt is required and must be a string: pass the prompt text as a non-empty string (got ${describeValue(params.prompt)})`);
+            }
+            const promptMax = promptMaxLengthFor(operation);
+            if (params.prompt.length > promptMax) {
+                throw new Error(`Prompt exceeds maximum length of ${promptMax} characters`);
+            }
         }
     }
     if (params.numImages !== undefined) {
         const n = params.numImages;
-        if (!Number.isInteger(n) || n < L.numImages.min || n > L.numImages.max) {
-            throw new Error(`numImages must be an integer between ${L.numImages.min} and ${L.numImages.max}`);
+        const max = MAX_FOUR_IMAGES_OPERATIONS.includes(operation) ? 4 : L.numImages.max;
+        if (!Number.isInteger(n) || n < L.numImages.min || n > max) {
+            throw new Error(`numImages must be an integer between ${L.numImages.min} and ${max}`);
         }
     }
     if (params.seed !== undefined) {
@@ -474,8 +686,8 @@ export function validateV2Params(operation, params) {
     }
     checkEnum('magic prompt mode', params.magicPrompt, V2_MAGIC_PROMPT_MODES);
     if (params.webhookUrl !== undefined) {
-        if (operation === 'generate-auto') {
-            throw new Error('The auto endpoint does not accept a webhook URL');
+        if (NO_WEBHOOK_OPERATIONS.includes(operation)) {
+            throw new Error(`${operation === 'generate-auto' ? 'The auto endpoint' : operation} does not accept a webhook URL`);
         }
         if (!params.webhookUrl.startsWith('https://')) {
             throw new Error('webhookUrl must be an HTTPS URL');
@@ -668,6 +880,218 @@ export function validateV2Params(operation, params) {
             checkEnum('aspect ratio', params.aspectRatio, SEEDANCE_25_ASPECT_RATIOS);
             if (operation === 'seedance-2-5-reference-to-video' && (params.referenceImageCount ?? 0) === 0) {
                 throw new Error('Seedance reference-to-video requires at least one reference image');
+            }
+            break;
+        }
+        case 'inpaint-v3': {
+            if (params.hasImage === false)
+                throw new Error('image is required: pass a file path or a Buffer as `image`');
+            if (params.hasMask === false)
+                throw new Error('mask is required: pass a file path or a Buffer as `mask`');
+            checkEnum('rendering speed', params.renderingSpeed, V4_RENDERING_SPEEDS);
+            checkEnum('style type', params.styleType, V2_STYLE_TYPES);
+            checkStyle(params);
+            const refs = params.styleReferenceImageCount ?? 0;
+            if (refs > L.inpaint.maxStyleReferenceImages) {
+                throw new Error(`At most ${L.inpaint.maxStyleReferenceImages} style reference images are allowed`);
+            }
+            break;
+        }
+        case 'remix-v46':
+        case 'remix-v45':
+        case 'remix-v4':
+        case 'remix-auto': {
+            const assetSource = params.imageAssetIdentifier !== undefined;
+            if (assetSource && (operation === 'remix-v4' || operation === 'remix-auto')) {
+                throw new Error(`${operation} takes an uploaded image only, not an image asset identifier`);
+            }
+            if (assetSource && params.hasImage) {
+                throw new Error('Pass the source as image or imageAssetIdentifier, not both');
+            }
+            if (!assetSource && params.hasImage === false) {
+                throw new Error('image is required: pass a file path or a Buffer as `image`');
+            }
+            if (assetSource)
+                checkAssetIdentifier(params.imageAssetIdentifier);
+            checkIntRange('imageWeight', params.imageWeight, L.remix.imageWeight.min, L.remix.imageWeight.max);
+            if (operation === 'remix-v46' || operation === 'remix-v45') {
+                checkEnum('quality', params.quality, REMIX_QUALITIES);
+                const uploaded = params.referenceImageCount ?? 0;
+                const ids = params.referenceImageAssetIdentifiers ?? [];
+                if (uploaded > 0 && ids.length > 0) {
+                    throw new Error('Pass reference images or reference asset identifiers, not both');
+                }
+                if (Math.max(uploaded, ids.length) > L.remix.maxReferenceImages) {
+                    throw new Error(`At most ${L.remix.maxReferenceImages} reference images are allowed`);
+                }
+                ids.forEach(checkAssetIdentifier);
+                const size = params.size;
+                if (size !== undefined && size !== 'source') {
+                    if (operation === 'remix-v46') {
+                        if (size !== 'source_4k') {
+                            checkExactSize(size, { maxPixels: L.v46.maxPixels }, "'source', 'source_4k'");
+                        }
+                    }
+                    else if (!isOneOf(V4_RESOLUTIONS, size)) {
+                        throw new Error(`Invalid size '${size}'. Use 'source' or an Ideogram 4.5 size (see V4_RESOLUTIONS)`);
+                    }
+                }
+            }
+            if (operation === 'remix-v4') {
+                checkEnum('resolution', params.resolution, V4_RESOLUTIONS);
+                checkEnum('rendering speed', params.renderingSpeed, V4_RENDERING_SPEEDS);
+            }
+            if (operation === 'remix-auto') {
+                checkEnum('resolution tier', params.resolutionTier, REMIX_AUTO_RESOLUTION_TIERS);
+                checkEnum('style type', params.styleType, AUTO_STYLE_TYPES);
+                checkEnum('aspect ratio', params.aspectRatio, V4_ASPECT_RATIOS);
+                checkColorPalette(params.colorPalette);
+                checkStyle(params);
+                if (params.aspectRatio !== undefined && params.aspectRatio !== 'auto' && params.resolution !== undefined) {
+                    throw new Error('Set either aspectRatio or resolution, not both');
+                }
+                if (params.resolution !== undefined && !/^[1-9][0-9]{1,4}x[1-9][0-9]{1,4}$/.test(params.resolution)) {
+                    throw new Error(`Invalid resolution '${params.resolution}'. Use 'WIDTHxHEIGHT' (e.g. 1280x800)`);
+                }
+            }
+            break;
+        }
+        case 'describe-v4':
+        case 'remove-background': {
+            if (params.hasImage === false)
+                throw new Error('image is required: pass a file path or a Buffer as `image`');
+            break;
+        }
+        case 'remove-object': {
+            if (params.hasImage === false)
+                throw new Error('image is required: pass a file path or a Buffer as `image`');
+            if (params.hasMask === false)
+                throw new Error('mask is required: pass a file path or a Buffer as `mask`');
+            break;
+        }
+        case 'replace-background-v45':
+        case 'replace-background-gpt-image-2': {
+            if (params.hasImage === false)
+                throw new Error('image is required: pass a file path or a Buffer as `image`');
+            if (operation === 'replace-background-v45' && params.hasBackgroundReference === false) {
+                throw new Error('backgroundReference is required: pass a file path or a Buffer as `backgroundReference`');
+            }
+            if (operation === 'replace-background-gpt-image-2')
+                checkEnum('quality', params.quality, REMIX_QUALITIES);
+            break;
+        }
+        case 'reframe-nano-banana-2': {
+            if (params.hasImage === false)
+                throw new Error('image is required: pass a file path or a Buffer as `image`');
+            if (params.aspectRatio === undefined)
+                throw new Error('aspectRatio is required (e.g. 16:9)');
+            checkEnum('aspect ratio', params.aspectRatio, NANO_BANANA_2_REFRAME_ASPECT_RATIOS);
+            break;
+        }
+        case 'upscale-nano-banana-pro':
+        case 'upscale-topaz-bloom-2':
+        case 'upscale-topaz-redefine':
+        case 'upscale-topaz-standard-2':
+        case 'upscale-topaz-text-refine':
+        case 'upscale-topaz-wonder-3-5':
+        case 'upscale-topaz-wonder-4': {
+            const U = L.upscaleModels;
+            if (params.hasImage === false)
+                throw new Error('image is required: pass a file path or a Buffer as `image`');
+            if (operation === 'upscale-nano-banana-pro') {
+                checkEnum('resolution tier', params.resolutionTier, NANO_BANANA_PRO_RESOLUTION_TIERS);
+                break;
+            }
+            checkEnum('upscale factor', params.upscaleFactor, operation === 'upscale-topaz-wonder-4' ? TOPAZ_WONDER_4_UPSCALE_FACTORS : UPSCALE_FACTORS);
+            checkIntRange('creativity', params.creativity, U.creativity.min, U.creativity.max);
+            checkIntRange('texture', params.texture, U.texture.min, U.texture.max);
+            checkNumberRange('detailStrength', params.detailStrength, 0, 10);
+            checkNumberRange('strength', params.strength, 0.01, 1);
+            checkNumberRange('sharpen', params.sharpen, 0, 1);
+            checkNumberRange('denoise', params.denoise, 0, 1);
+            checkNumberRange('fixCompression', params.fixCompression, 0, 1);
+            checkNumberRange('faceEnhancementStrength', params.faceEnhancementStrength, 0, 1);
+            checkNumberRange('faceEnhancementCreativity', params.faceEnhancementCreativity, 0, 1);
+            checkEnum('subject detection', params.subjectDetection, TOPAZ_SUBJECT_DETECTION);
+            checkEnum('enhancement strength', params.enhancementStrength, TOPAZ_WONDER_3_5_STRENGTHS);
+            // Documented, not enforced by the dry run (2026-12-15 priced face_enhancement alone).
+            if (params.faceEnhancement === true &&
+                (params.faceEnhancementStrength === undefined || params.faceEnhancementCreativity === undefined)) {
+                throw new Error('faceEnhancement needs faceEnhancementStrength and faceEnhancementCreativity');
+            }
+            break;
+        }
+        case 'vectorize': {
+            const V = L.vectorize;
+            const hasAsset = params.imageAssetIdentifier !== undefined;
+            if (hasAsset && params.hasImage)
+                throw new Error('Pass the source as image or imageAssetIdentifier, not both');
+            if (!hasAsset && params.hasImage === false) {
+                throw new Error('image is required: pass a file path or a Buffer as `image`, or an imageAssetIdentifier');
+            }
+            if (hasAsset)
+                checkAssetIdentifier(params.imageAssetIdentifier);
+            checkEnum('mode', params.mode, VECTORIZE_MODES);
+            checkNumberRange('shapeDensity', params.shapeDensity, V.shapeDensity.min, V.shapeDensity.max);
+            checkNumberRange('colorVariety', params.colorVariety, V.colorVariety.min, V.colorVariety.max);
+            break;
+        }
+        case 'generate-svg-gpt-image-2-6-flare':
+        case 'generate-svg-gpt-image-2-6-sunburst': {
+            checkEnum('quality', params.quality, GPT_SVG_QUALITIES);
+            checkEnum('thinking level', params.thinkingLevel, GPT_SVG_THINKING_LEVELS);
+            const ar = params.aspectRatio;
+            if (ar !== undefined && ar !== 'auto') {
+                const m = /^([1-9][0-9]*):([1-9][0-9]*)$/.exec(ar);
+                if (!m)
+                    throw new Error(`Invalid aspect ratio '${ar}'. Use 'auto' or 'W:H' (e.g. 16:9)`);
+                const [w, h] = [Number(m[1]), Number(m[2])];
+                if (Math.max(w / h, h / w) > 3)
+                    throw new Error('aspect ratio must be at most 3:1');
+            }
+            break;
+        }
+        case 'kling-4': {
+            const K = L.kling4;
+            checkEnum('aspect ratio', params.aspectRatio, KLING_4_ASPECT_RATIOS);
+            checkEnum('resolution', params.resolution, KLING_4_RESOLUTIONS);
+            checkIntRange('duration', params.duration, K.duration.min, K.duration.max);
+            if ((params.frameCount ?? 0) > K.maxFrames)
+                throw new Error(`At most ${K.maxFrames} frames are allowed`);
+            if ((params.referenceImageCount ?? 0) > K.maxReferenceImages) {
+                throw new Error(`At most ${K.maxReferenceImages} reference images are allowed`);
+            }
+            break;
+        }
+        case 'kling-3-text-to-video':
+        case 'kling-3-image-to-video': {
+            const K = L.kling3;
+            checkIntRange('duration', params.duration, K.duration.min, K.duration.max);
+            checkEnum('shot type', params.shotType, KLING_3_SHOT_TYPES);
+            checkNumberRange('cfgScale', params.cfgScale, 0, 1);
+            if (operation === 'kling-3-image-to-video') {
+                if (params.hasImage === false)
+                    throw new Error('image (the first frame) is required: pass a file path or a Buffer as `image`');
+            }
+            else {
+                checkEnum('aspect ratio', params.aspectRatio, KLING_3_ASPECT_RATIOS);
+            }
+            break;
+        }
+        case 'seedance-2-text-to-video':
+        case 'seedance-2-image-to-video':
+        case 'seedance-2-reference-to-video': {
+            const D = L.seedance2.duration;
+            checkEnum('resolution', params.resolution, SEEDANCE_2_RESOLUTIONS);
+            checkEnum('aspect ratio', params.aspectRatio, SEEDANCE_2_ASPECT_RATIOS);
+            checkIntRange('duration', params.duration, D.min, D.max);
+            if (operation === 'seedance-2-image-to-video' && params.hasImage === false) {
+                throw new Error('image (the first frame) is required: pass a file path or a Buffer as `image`');
+            }
+            if (operation === 'seedance-2-reference-to-video') {
+                const images = params.referenceImageCount ?? 0;
+                if (images === 0)
+                    throw new Error('Seedance reference-to-video requires at least one reference image');
             }
             break;
         }

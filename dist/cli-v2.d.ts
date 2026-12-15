@@ -59,6 +59,42 @@ export interface V2CliOptions {
     generateAudio?: boolean;
     /** --wait overall timeout (ms). */
     waitTimeout?: string;
+    imageWeight?: string;
+    /** --image-asset TYPE:ID[:COLLECTION]: an existing asset as the source. */
+    imageAsset?: string;
+    /** --reference-asset: existing assets as references. */
+    referenceAsset?: string[];
+    stylePreset?: string;
+    styleCodes?: string[];
+    styleReferenceImages?: string[];
+    backgroundReference?: string;
+    frames?: string[];
+    shotType?: string;
+    cfgScale?: string;
+    mode?: string;
+    shapeDensity?: string;
+    colorVariety?: string;
+    thinkingLevel?: string;
+    creativity?: string;
+    texture?: string;
+    /** commander's --no-color-preservation: true unless the flag is given. */
+    colorPreservation?: boolean;
+    autoprompt?: boolean;
+    detail?: boolean;
+    detailStrength?: string;
+    strength?: string;
+    sharpen?: string;
+    denoise?: string;
+    fixCompression?: string;
+    faceEnhancement?: boolean;
+    faceEnhancementStrength?: string;
+    faceEnhancementCreativity?: string;
+    subjectDetection?: string;
+    enhancementStrength?: string;
+    /** commander's --no-bbox: true unless the flag is given. */
+    bbox?: boolean;
+    styleDescriptions?: boolean;
+    tags?: boolean;
 }
 /**
  * Message for a failed command. Network errors can arrive with a bare
@@ -126,6 +162,8 @@ export declare function fetchImage(url: string): Promise<Buffer>;
  * `min` and `max`, when given, also reject integers outside them.
  */
 export declare function parseIntOption(name: string, value: string | undefined, min?: number, max?: number): number | undefined;
+/** Parse an optional decimal CLI value (fractions allowed), rejecting anything that is not a finite number. */
+export declare function parseNumberOption(name: string, value: string | undefined): number | undefined;
 /** Parse --color-palette: a preset name, or a JSON `{ name }` / `{ members }` object. */
 export declare function parseColorPalette(value: string | undefined): V2ColorPalette | undefined;
 /** Parse --asset values of the form TYPE:ID or TYPE:ID:COLLECTION. */
@@ -140,6 +178,11 @@ export declare function executeV2(operation: V2OperationKey, options: V2CliOptio
  * then print the quote or the generation_id, and with --wait poll and download.
  */
 export declare function executeAsyncV2(operation: V2OperationKey, options: V2CliOptions, globalOptions: GlobalOptions): Promise<void>;
+/**
+ * Execute describe-v4: describe an image as a structured Ideogram 4.0 prompt,
+ * print it, and save it as JSON. Billed per call; there is no dry run.
+ */
+export declare function executeDescribeV4(options: V2CliOptions, globalOptions: GlobalOptions): Promise<void>;
 /**
  * Execute get-generation: print status; download results when completed.
  */

@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file. From 2.0.0 it i
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Brings the library up to Ideogram's v2 API as published on 2026-12-15: 27 more endpoints, and `edit()` off the deprecated v1 edit endpoint. The `edit()` move breaks 2.x callers in the ways listed under **Changed**, so this is a major release (3.0.0); the README's "Migrating from 2.x" section has the before-and-after code. Fields were checked against Ideogram's OpenAPI document of 2026-12-15, and every new endpoint was dry-run live that day (free, unbilled) except `describe/ideogram-4`, which ignores `dry_run` (see below).
+
+### Added
+
+- **Remix on v2:** `remixV46`, `remixV45`, `remixV4` and `remixAuto` (CLI `remix-v46`, `remix-v45`, `remix-v4`, `remix-auto`), one shared helper. 4.5 / 4.6 take an uploaded source or an `imageAssetIdentifier`, up to 4 reference images or reference asset identifiers, `imageWeight`, `size` (`source`, 4.6 `source_4k`, or `WxH`) and `quality`; 4.0 takes `resolution` and `renderingSpeed`; auto takes the style, palette, aspect-ratio and resolution fields.
+- **Describe 4.0:** `describeV4` (CLI `describe-v4`) returns a structured `json_prompt`, with `includeBbox`, `includeStyleDescriptions`, `includeTags`. It has no dry run: the endpoint ignored `?dry_run=true` on 2026-12-15, described the image and billed $0.01, so the method and command refuse `dryRun`.
+- **Background and object tools:** `removeBackground` (sync or async), `removeObject`, `replaceBackgroundV45` (from a reference photo) and `replaceBackgroundGptImage2` (from a prompt); CLI `remove-background`, `remove-object`, `replace-background-v45`, `replace-background-gpt`.
+- **Reframe with Nano Banana 2:** `reframeNanoBanana2` (CLI `reframe-nano-banana`). Its aspect ratios are written `W:H` (`16:9`); `16x9` is a 400.
+- **Upscale model choice:** `upscaleNanoBananaPro`, `upscaleTopazBloom2`, `upscaleTopazRedefine`, `upscaleTopazStandard2`, `upscaleTopazTextRefine`, `upscaleTopazWonder35`, `upscaleTopazWonder4` (CLI `upscale-<model>`), each with its own fields. `upscale()` still calls the automatic upscaler.
+- **Vectors:** `vectorize` (CLI `vectorize`: `mode` simple / detailed / auto, `shapeDensity`, `colorVariety`, from an upload or an asset identifier), and `generateSvgGptImage26Flare` / `generateSvgGptImage26Sunburst` (CLI `generate-svg-flare`, `generate-svg-sunburst`; JSON, `W:H` aspect ratios up to 3:1, `quality`, `thinkingLevel`).
+- **Video:** `kling4` (frames and reference images up to 10 each, 3-30 s, 720p / 1080p), `kling3TextToVideo` and `kling3ImageToVideo` (`negativePrompt`, `shotType`, `cfgScale`, `generateAudio`), and `seedance2TextToVideo`, `seedance2ImageToVideo`, `seedance2ReferenceToVideo`; CLI `kling-video`, `kling-text-to-video`, `kling-image-to-video`, `seedance2-*-to-video`.
+- **Validation for all of the above** in `validateV2Params` (27 new operation keys; `V2_OPERATION_KEYS` has 43), with the rules the 2026-12-15 dry runs showed beyond the schema: Topaz Wonder 4 has no `x8`, Seedance 2.0 has no `1080p`, Kling v3 `cfgScale` must be a number. New option lists in `ideogram-api/config` (`UPSCALE_MODELS`, `VECTORIZE_MODES`, `KLING_4_RESOLUTIONS`, `SEEDANCE_2_RESOLUTIONS`, `NANO_BANANA_2_REFRAME_ASPECT_RATIOS`, `V2_STYLE_PRESETS` and others) and `ENDPOINTS` entries.
+
+### Changed
+
+- **`edit()` posts to `/v2/image/inpaint/ideogram-3` (BREAKING).** Ideogram deprecated `/v1/ideogram-v3/edit` on 2026-04-29. `edit()` now returns a `V2GenerationResponse` (`generation_id`, `seed`, `data`; no `created`) or a `PriceQuote`, and accepts `dryRun`, `async`, `webhookUrl`, `enableCopyrightDetection` and `styleReferenceImages`. The 2.x uppercase values are sent lowercase (v2 answers 400 to `AUTO`). `colorPalette` and `renderingSpeed: 'FLASH'` throw before any request: v2 inpaint has no palette (a nonsense palette prices the same as none) and no FLASH speed. `edit()` no longer sends `magic_prompt`, `num_images` or `rendering_speed` defaults of its own. `ENDPOINTS.EDIT_V3` is kept but unused; `ENDPOINTS.INPAINT_V3` is the new path.
+- **CLI `edit` runs the v2 path (BREAKING for scripts):** output goes to `inpaint-v3/` (was `edit-v3/`) with the v2 metadata shape, `--dry-run`, `--async`, `--wait`, `--webhook-url`, `--copyright-detection`, `--style-codes` and `--style-reference-images` are added, and `--magic-prompt` / `--rendering-speed` lost their `AUTO` / `DEFAULT` defaults.
+- **`validateV2Params` prompt rule:** the operations that take no prompt (remove background, remove object, vectorize, the prompt-less upscalers and others) no longer require one; the three upscalers with optional guidance accept none.
+
+### Fixed
+
+- **Seedance 2.5 accepts `4k`.** Ideogram added the tier after 2026-11-22; `SEEDANCE_25_RESOLUTIONS` and the `Seedance25Resolution` type lacked it, so the CLI refused a valid request.
+
 ## [2.0.0] - 2026-11-22
 
 Brings the library up to Ideogram's current API (the v2 endpoints: Ideogram 4.x, auto, SVG, video and the v2 upscaler), replaces axios with Node's built-in `fetch`, and makes the paths where money may already have moved say so. 2.0 breaks 1.x callers in the ways listed under **Changed** and **Removed**; the README's "Migrating from 1.x" section has the before-and-after code.

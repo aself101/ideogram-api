@@ -214,7 +214,8 @@ describe('v2 request building', () => {
 
   it('rejects an oversized multipart body before sending', async () => {
     const big = Buffer.concat([PNG, Buffer.alloc(52 * 1024 * 1024)]);
-    await expect(api.edit({ prompt: 'x', image: big, mask: PNG })).rejects.toThrow(
+    // A v1 method: edit() moved to v2 inpaint (a 301MB ceiling) in 3.0, so remix carries the v1 case.
+    await expect(api.remix({ prompt: 'x', image: big })).rejects.toThrow(
       /Request payload too large: .*exceeds maximum of 50MB/
     );
     expect(fetchMock).not.toHaveBeenCalled();

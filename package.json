@@ -1,7 +1,7 @@
 {
   "name": "ideogram-api",
   "version": "2.0.0",
-  "description": "Node.js library and CLI for the Ideogram API: image generation and editing (Ideogram 3.0, 4.x and auto), SVG, upscaling and video (MiniMax H3, Seedance 2.5)",
+  "description": "Node.js library and CLI for the Ideogram API: image generation, editing, remix and upscaling (Ideogram 3.0, 4.x, auto, Topaz, Nano Banana), background and object tools, SVG and vectorizing, and video (Kling, MiniMax H3, Seedance)",
   "type": "module",
   "main": "dist/api.js",
   "types": "dist/api.d.ts",
@@ -72,7 +72,12 @@
     "image-to-video",
     "minimax",
     "seedance",
-    "cli"
+    "cli",
+    "inpaint",
+    "vectorize",
+    "remove-background",
+    "kling",
+    "topaz"
   ],
   "author": "img-gen Contributors",
   "license": "MIT",

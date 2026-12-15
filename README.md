@@ -5,7 +5,7 @@
 [![Node.js Version](https://img.shields.io/node/v/ideogram-api)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.0+-blue.svg)](https://www.typescriptlang.org/)
 
-A Node.js library and command-line tool (`ideogram`) for the [Ideogram API](https://ideogram.ai/api): image generation, editing, description and manipulation with Ideogram 3.0 (v1 API), Ideogram 4.0 / 4.5 / 4.6, automatic model selection and upscaling (v2 API), SVG generation with Ideogram Vector 1, and video with MiniMax H3 and Seedance 2.5. Requires Node.js 22 or later. The package is ESM-only: `import` it; `require('ideogram-api')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. HTTP goes through Node's built-in `fetch`.
+A Node.js library and command-line tool (`ideogram`) for the [Ideogram API](https://ideogram.ai/api): image generation, editing, description and manipulation with Ideogram 3.0 (v1 API, plus inpainting on v2), Ideogram 4.0 / 4.5 / 4.6, remix, describe to a JSON prompt, background and object removal, automatic model selection and eight upscalers (v2 API), SVG generation and vectorizing with Ideogram Vector 1 and GPT Image 2.6, and video with Kling 4.0, Kling v3, MiniMax H3, Seedance 2.0 and Seedance 2.5. Requires Node.js 22 or later. The package is ESM-only: `import` it; `require('ideogram-api')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. HTTP goes through Node's built-in `fetch`.
 
 The Ideogram API is paid and every real call is billed. Read [Before you spend](#before-you-spend) first.
 
@@ -20,6 +20,7 @@ The Ideogram API is paid and every real call is billed. Read [Before you spend](
 - [Library modules](#library-modules)
 - [Security](#security)
 - [Troubleshooting](#troubleshooting)
+- [Migrating from 2.x](#migrating-from-2x)
 - [Migrating from 1.x](#migrating-from-1x)
 - [Changelog](#changelog)
 - [Links, contributing and license](#links-contributing-and-license)
@@ -63,14 +64,14 @@ Ideogram 3.0 (`generate`, `edit`, `remix`, ...) is on the older v1 API and has n
 
 ## Before you spend
 
-- **Dry runs are priced, not run.** Every v2 method and command takes `dryRun: true` / `--dry-run`; the Ideogram 3.0 operations do not. See [Dry runs and prices](#dry-runs-and-prices).
+- **Dry runs are priced, not run.** Every v2 method and command takes `dryRun: true` / `--dry-run`, `edit` included, except `describeV4` / `describe-v4`: that endpoint ignores `dry_run`, describes the image and bills it ($0.01, 2026-12-15), so it has no dry run here. The v1 Ideogram 3.0 operations have none either. See [Dry runs and prices](#dry-runs-and-prices).
 - **A request that fails after it was sent may still have been billed.** See [Errors](#errors) for how to resume or check usage instead of resubmitting.
 - **Quote each CLI prompt.** On v1 `generate`, `--prompt` takes one or more values: `--prompt "a red fox" "a blue owl"` makes two paid generations, while an unquoted `--prompt a red fox` would make three. Several single-word prompts are therefore refused as a likely unquoted prompt unless you pass `--allow-single-word-prompts`. Every command rejects excess arguments (exit 1, nothing sent); `ideogram generate-v46 -p A fox runs` used to send, and bill, the prompt "A".
 - **Where results go.** The CLI prints the generation id and result URLs before it writes anything to disk, then writes a metadata file (atomically) before downloading, so a failed download or write keeps the record. If a download fails after the generation completed, the CLI says it completed and was billed (do not re-run) and prints the `get-generation` command (v2) or points to the URLs in the metadata file (v1). Result URLs expire 24 hours after the generation (a signed `exp` parameter), so download promptly. `get-generation <id>` fetches a v2 result again by id, synchronous ones included, with freshly signed URLs: a 7-hour-old synchronous generation came back with identical bytes and a new 24-hour URL (2026-11-22). How long Ideogram keeps a generation retrievable by id is not documented. v1 results have no id, so their URLs are the only copy. Output files never overwrite each other. A request that returns zero results, or a `--dry-run` that returns a real result, is reported and exits non-zero; the id and metadata are kept.
 
 ## Ideogram 4.x, SVG and Video (v2 API)
 
-Ideogram's v2 API puts each model behind its own endpoint. This package covers 16 of them plus polling:
+Ideogram's v2 API puts each model behind its own endpoint. This package covers 43 of them plus polling (checked against Ideogram's OpenAPI document of 2026-12-15):
 
 | Model / task | Method | CLI command | Body | Response |
 |---|---|---|---|---|
@@ -90,9 +91,25 @@ Ideogram's v2 API puts each model behind its own endpoint. This package covers 1
 | Seedance 2.5 text to video | `seedance25TextToVideo` | `seedance-text-to-video` | JSON | `generation_id` |
 | Seedance 2.5 image to video | `seedance25ImageToVideo` | `seedance-image-to-video` | multipart | `generation_id` |
 | Seedance 2.5 reference to video | `seedance25ReferenceToVideo` | `seedance-reference-to-video` | multipart | `generation_id` |
+| Ideogram 3.0 inpaint (edit with a mask) | `edit` | `edit` | multipart | images (or `async`) |
+| Ideogram 4.6 / 4.5 remix | `remixV46`, `remixV45` | `remix-v46`, `remix-v45` | multipart | images (or `async`) |
+| Ideogram 4.0 remix | `remixV4` | `remix-v4` | multipart | images (or `async`) |
+| Remix, automatic model | `remixAuto` | `remix-auto` | multipart | images (or `async`) |
+| Describe as an Ideogram 4.0 JSON prompt | `describeV4` | `describe-v4` | multipart | `json_prompt` (no dry run) |
+| Remove background | `removeBackground` | `remove-background` | multipart | transparent PNG (or `async`) |
+| Remove an object | `removeObject` | `remove-object` | multipart | `generation_id` |
+| Replace background from a reference photo (4.5) | `replaceBackgroundV45` | `replace-background-v45` | multipart | `generation_id` |
+| Replace background from a prompt (GPT Image 2) | `replaceBackgroundGptImage2` | `replace-background-gpt` | multipart | `generation_id` |
+| Reframe (Nano Banana 2) | `reframeNanoBanana2` | `reframe-nano-banana` | multipart | `generation_id`, seed, size |
+| Upscale with a chosen model | `upscaleNanoBananaPro`, `upscaleTopazBloom2`, `upscaleTopazRedefine`, `upscaleTopazStandard2`, `upscaleTopazTextRefine`, `upscaleTopazWonder35`, `upscaleTopazWonder4` | `upscale-<model>` (e.g. `upscale-topaz-wonder-4`) | multipart | image (or `async`) |
+| Vectorize an image to SVG | `vectorize` | `vectorize` | multipart | `generation_id` |
+| SVG from GPT Image 2.6 Flare / Sunburst | `generateSvgGptImage26Flare`, `generateSvgGptImage26Sunburst` | `generate-svg-flare`, `generate-svg-sunburst` | JSON | `generation_id` |
+| Kling 4.0 video | `kling4` | `kling-video` | multipart | `generation_id` |
+| Kling v3 Standard text / image to video | `kling3TextToVideo`, `kling3ImageToVideo` | `kling-text-to-video`, `kling-image-to-video` | JSON / multipart | `generation_id` |
+| Seedance 2.0 text / image / reference to video | `seedance2TextToVideo`, `seedance2ImageToVideo`, `seedance2ReferenceToVideo` | `seedance2-text-to-video`, `seedance2-image-to-video`, `seedance2-reference-to-video` | JSON / multipart | `generation_id` |
 | Poll any async generation | `getGeneration`, `waitForGeneration` | `get-generation <id> [--wait]` | | status, then results |
 
-The rest of the v2 surface is **not covered**: about 65 more endpoints (Ideogram 2/3 on v2, remix, inpaint, reframe, the per-model upscalers (Topaz, Nano Banana Pro), Kling and Seedance 2 video, GPT-image, Nano Banana, vectorize, layerize, the design tools, and account endpoints). The 3.0 operations stay on the v1 API.
+The rest of the v2 surface is **not covered**: the partner generate models (GPT Image, Nano Banana, Z-Image and others), the Ideogram 2 / 3 family on v2 (except inpaint), layerize, the design tools (`/v2/tool/*`), the account endpoints, custom model training, and a webhook signature helper. The v1 3.0 operations `generate`, `remix`, `reframe`, `replaceBackground` and `describe` stay on the v1 API; `edit` moved to v2 inpaint in 3.0.
 
 **Naming.** v2 image methods are verb-first (`generateV46`, `preciseEditV46`); video methods are named after the provider model (`minimaxH3TextToVideo`), mirroring Ideogram's endpoint names. v2 field names are camelCase in this library and lowercase-valued, unlike 3.0: `magicPrompt: 'auto'`, `renderingSpeed: 'turbo'`.
 
@@ -137,6 +154,22 @@ ideogram generate-auto --prompt "A product photo of a ceramic mug" --aspect-rati
 ideogram precise-edit-v46 --prompt "Make the sky stormy" --image ./lighthouse.png --mask ./sky_mask.png
 ideogram generate-svg --prompt "A minimal fox logo" --no-gradient --wait
 ideogram seedance-text-to-video --prompt "A red fox in snow" --resolution 720p --duration 4 --dry-run
+ideogram remix-v46 --prompt "As a watercolor" --image ./photo.jpg --image-weight 60
+ideogram remove-background --image ./product.jpg
+ideogram upscale-topaz-wonder-4 --image ./old.jpg --upscale-factor x4 --dry-run
+ideogram vectorize --image ./logo.png --mode simple --no-gradient --wait
+ideogram kling-text-to-video --prompt "A red fox in snow" --duration 5 --dry-run
+```
+
+```typescript
+// Added in 3.0
+const remixed = await api.remixV46({ prompt: 'As a watercolor', image: './photo.jpg', imageWeight: 60 });
+const cutout = await api.removeBackground({ image: './product.jpg' });
+const { json_prompt } = await api.describeV4({ image: './photo.jpg' }); // billed; no dry run
+const again = await api.generateV4({ prompt: JSON.stringify(json_prompt) });
+const sharp = await api.upscaleTopazWonder4({ image: './old.jpg', upscaleFactor: 'x4' });
+const vecAck = await api.vectorize({ image: './logo.png', mode: 'simple' });
+console.log(extractSvgUrls(await api.waitForGeneration(vecAck.generation_id)));
 ```
 
 ### Upscale
@@ -210,7 +243,13 @@ console.log(extractVideoUrls(done));
 - **Masks: observed limitation.** The precise-edit endpoints read and validate the mask: they reject one whose size differs from the image, or one that is all black or all white. In live edits on 2026-11-22, though, the mask did not confine the change: in 6 of 7 masked edits (4.5 generate, 4.5 and 4.6 precise edit) the edit landed where the prompt pointed, in white ("keep") areas, and left the black area untouched. The seventh agreed with its mask only because the prompt pointed into it. Check results if you rely on a mask to protect part of an image. The 3.0 `edit` mask was not tested.
 - **Automatic model selection.** `styleType` and `colorPalette` (a preset name such as `'ember'`, or `{ members: [{ color_hex: '#ff0000' }] }`) narrow the choice to models that support them, and cannot be combined with source images. There is no `private` field any more: Ideogram removed it, and the API silently ignores fields it does not know.
 - **SVG.** `imageAssetIdentifiers` references existing Ideogram assets and takes priority over uploaded `images`. `useGradient: false` (`--no-gradient`) gives flat colors only.
-- **Video.** MiniMax H3 spells resolutions in uppercase (`480P`, `768P`, `2K`, `4K`; the last two are upscaled from 768P), takes 5-15 s, and its reference mode accepts up to 3 MP3/WAV audios (which need a reference image). Seedance 2.5 spells them in lowercase (`480p`, `720p`, `1080p`), takes 4-30 s, and its reference mode needs at least one image. In live tests every MiniMax H3 video carried an audio track, although MiniMax has no audio option.
+- **Remix.** 4.5 and 4.6 take the source as `image` or `imageAssetIdentifier` (never both) and up to 4 references as `referenceImages` or `referenceImageAssetIdentifiers` (never both). 4.6 `size` is `'source'` (default, 2K), `'source_4k'` or an exact `WIDTHxHEIGHT`; 4.5 is `'source'` or a 4.5 size. Ideogram documents that `imageWeight` with a size of another aspect ratio is a 400; a dry run on 2026-12-15 priced that combination anyway, so the rule may be enforced only at run time. Remix has no magic prompt: the prompt is always read as an edit instruction.
+- **Masks differ by endpoint.** `edit` (inpaint) repaints where the mask is **black**; `removeObject` removes where it is **white** (>= 128).
+- **Aspect ratios written `W:H`.** `reframeNanoBanana2` and the GPT Image 2.6 SVG methods take `'16:9'`; `'16x9'` is a 400 there, unlike every other v2 endpoint.
+- **Upscalers.** `upscale()` still lets Ideogram pick the model. The `upscale<Model>` methods pick it yourself, each with its own fields: Nano Banana Pro takes a `resolutionTier` (`1K`, `2K`, `4K`) and an optional prompt; Topaz Bloom 2 and Redefine take an optional prompt and `creativity`; Standard V2, Text Refine and Redefine take the `sharpen` / `denoise` / face-recovery numbers; Wonder 4 has no `x8`. The Topaz numbers are plain numbers here and go as multipart text.
+- **Remove background.** A synchronous request that fails after Ideogram started streaming the answer comes back as HTTP 200 with `{ error, status_code }`; `removeBackground` throws an `IdeogramAPIError` for it with `possiblyBilled: true`.
+- **Describe 4.0.** `describeV4` returns `json_prompt`, a structured Ideogram 4.0 prompt; pass `JSON.stringify(json_prompt)` as `generateV4`'s prompt. It is billed per call and has no dry run.
+- **Video.** MiniMax H3 spells resolutions in uppercase (`480P`, `768P`, `2K`, `4K`; the last two are upscaled from 768P), takes 5-15 s, and its reference mode accepts up to 3 MP3/WAV audios (which need a reference image). Seedance 2.5 spells them in lowercase (`480p`, `720p`, `1080p`, `4k`), takes 4-30 s, and its reference mode needs at least one image. Seedance 2.0 is 480p or 720p and 4-15 s, its image-to-video also takes an aspect ratio, and its references are addressed `@Image1`. Kling 4.0 takes up to 10 `frames` (first opens, last closes) and 10 `referenceImages` (`[Image1]`), 3-30 s at 720p or 1080p. Kling v3 Standard takes 3-15 s, a `negativePrompt`, a `shotType` and a `cfgScale` from 0 to 1 (sent as a JSON number; the API rejects a string). In live tests every MiniMax H3 video carried an audio track, although MiniMax has no audio option.
 
 ### Errors
 
@@ -286,12 +325,12 @@ The CLI reads only `IDEOGRAM_API_KEY` from `.env` files. **The library never rea
 
 ## Ideogram 3.0 operations (v1 API)
 
-Six operations on Ideogram's v1 API. Values are uppercase here (`renderingSpeed: 'QUALITY'`), unlike v2. These calls are synchronous and have no dry run, so each one is billed when sent. `prompt` is at most 10,000 characters; `image` and `mask` are a file path or a `Buffer`.
+Six Ideogram 3.0 operations. Five are on Ideogram's v1 API; `edit` moved to the v2 inpaint endpoint in 3.0 (the v1 edit endpoint was deprecated on 2026-04-29). Values are uppercase here (`renderingSpeed: 'QUALITY'`), unlike v2; `edit` accepts either case and sends lowercase. These calls are synchronous and have no dry run, so each one is billed when sent. `prompt` is at most 10,000 characters; `image` and `mask` are a file path or a `Buffer`.
 
 | Operation | CLI | Library | Required | Optional |
 |---|---|---|---|---|
 | Text to image | `generate` | `generate` | `prompt` | `resolution`, `aspectRatio`, `renderingSpeed`, `magicPrompt`, `negativePrompt`, `numImages`, `seed`, `styleType`, `stylePreset`, `colorPalette` |
-| Edit with a mask | `edit` | `edit` | `prompt`, `image`, `mask` | `magicPrompt`, `numImages`, `seed`, `renderingSpeed`, `styleType`, `stylePreset` |
+| Edit with a mask (v2 inpaint) | `edit` | `edit` | `prompt`, `image`, `mask` | `magicPrompt`, `numImages`, `seed`, `renderingSpeed` (no `FLASH`), `styleType`, `stylePreset`, `styleCodes`, `styleReferenceImages`, `enableCopyrightDetection`, `async`, `webhookUrl`, `dryRun` |
 | Remix (image to image) | `remix` | `remix` | `prompt`, `image` | `imageWeight`, `resolution`, `aspectRatio`, `renderingSpeed`, `magicPrompt`, `negativePrompt`, `numImages`, `seed`, `styleType`, `stylePreset`, `colorPalette` |
 | Reframe | `reframe` | `reframe` | `image` (square), `resolution` | `numImages`, `seed`, `renderingSpeed`, `stylePreset` |
 | Replace background | `replace-background` | `replaceBackground` | `prompt`, `image` | `magicPrompt`, `numImages`, `seed`, `renderingSpeed`, `stylePreset` |
@@ -299,7 +338,7 @@ Six operations on Ideogram's v1 API. Values are uppercase here (`renderingSpeed:
 
 Values: `renderingSpeed` is `FLASH`, `TURBO`, `DEFAULT` or `QUALITY`; `magicPrompt` is `AUTO`, `ON` or `OFF` (CLI default `AUTO`); `styleType` is `AUTO`, `GENERAL`, `REALISTIC`, `DESIGN` or `FICTION`; `stylePreset` is one of 62 [presets](#style-presets); `numImages` is 1-8; `imageWeight` is 0-100; `describeModelVersion` is `V_2` or `V_3`. `resolution` is e.g. `1024x1024` and `aspectRatio` e.g. `16x9` (see the [helper commands](#helper-commands)). CLI flags are the kebab-case names (`--rendering-speed`, `--style-preset`, `--num-images`, `--image-weight`, `--describe-model-version`); `prompt`, `image` and `mask` are also `-p`, `-i` and `-m`.
 
-`generate`, `edit`, `remix`, `reframe` and `replaceBackground` return a `GenerationResponse` (read it with `extractImages`); `describe` returns a `DescribeResponse` (read it with `extractDescriptions`). Reframe accepts only perfectly square input images (checked locally). The mask for `edit` is intended as black = edit, white = keep; the 3.0 mask was not tested (see Masks under [Model notes](#model-notes) for what was observed on v2).
+`generate`, `remix`, `reframe` and `replaceBackground` return a `GenerationResponse` (read it with `extractImages`); `edit` returns a `V2GenerationResponse` (`generation_id`, `seed`, `data`), or a `PriceQuote` for a dry run; `describe` returns a `DescribeResponse` (read it with `extractDescriptions`). Reframe accepts only perfectly square input images (checked locally). The mask for `edit` marks the region to repaint in black; the inpaint mask's confinement was not tested (see Masks under [Model notes](#model-notes) for what was observed on v2).
 
 ```bash
 ideogram generate --prompt "Vintage travel poster of Tokyo" --style-preset TRAVEL_POSTER --rendering-speed QUALITY --aspect-ratio 16x9 --num-images 2
@@ -377,7 +416,7 @@ ideogram <command> --help   # every option a command takes
 
 Global options (before the command): `--api-key <key>`, `-o, --output-dir <path>` (default `datasets/ideogram`), `--log-level <level>` (`debug`, `info`, `warn`, `error`, case-insensitive; an unknown level is an error; default `info`), `--examples`, `--version` (prints `unknown` if it cannot read its package.json).
 
-**Commands.** The six [3.0 commands](#ideogram-30-operations-v1-api) (`generate`, `edit`, `remix`, `reframe`, `replace-background`, `describe`); the [v2 commands](#ideogram-4x-svg-and-video-v2-api) (including `upscale` and `get-generation`); and the [helper commands](#helper-commands). Help text names the model for unversioned commands: `precise-edit` is Ideogram 4.5, `generate-transparent` and `generate-custom` are 4.0, `minimax-*` is MiniMax H3 and `seedance-*` is Seedance 2.5.
+**Commands.** The six [3.0 commands](#ideogram-30-operations-v1-api) (`generate`, `edit`, `remix`, `reframe`, `replace-background`, `describe`); the [v2 commands](#ideogram-4x-svg-and-video-v2-api) (including `upscale`, the `upscale-<model>` commands and `get-generation`); and the [helper commands](#helper-commands). Run `ideogram <command> --help` for the options of the commands added in 3.0 (remix, describe-v4, background and object tools, upscalers, vectorize, GPT SVG, Kling and Seedance 2.0). Help text names the model for unversioned commands: `precise-edit` is Ideogram 4.5, `generate-transparent` and `generate-custom` are 4.0, `minimax-*` is MiniMax H3 and `seedance-*` is Seedance 2.5.
 
 ### v2 command options
 
@@ -516,11 +555,11 @@ The package exports `ideogram-api` (and its alias `ideogram-api/api`), `ideogram
 Endpoint paths, limits, option lists and the validators:
 
 - `ENDPOINTS`: every endpoint path (`ENDPOINTS.UPSCALE_AUTO` is `/v2/image/upscale/auto`).
-- `validateV2Params(operation, params)`: checks a v2 request against the documented rules and throws an `Error` naming the first violated one. `operation` is a key such as `'generate-v46'`, `'precise-edit-v46'`, `'upscale-auto'`, `'generate-svg'`, `'minimax-h3-text-to-video'` or `'seedance-2-5-reference-to-video'`. `V2ValidationParams` is its parameter type (camelCase, as passed to the API methods).
+- `validateV2Params(operation, params)`: checks a v2 request against the documented rules and throws an `Error` naming the first violated one. `operation` is a key such as `'generate-v46'`, `'inpaint-v3'`, `'remix-v46'`, `'upscale-topaz-redefine'`, `'vectorize'`, `'kling-4'` or `'seedance-2-reference-to-video'` (all 43 are in `V2_OPERATION_KEYS`). `V2ValidationParams` is its parameter type (camelCase, as passed to the API methods).
 - `validateOperationParams(operation, params)`: the 3.0 counterpart, with `operation` e.g. `'generate-v3'`, `'edit-v3'` or `'describe'`. `OPERATION_CONSTRAINTS` is the table it reads.
 - `preciseEditBounds(model, quality?)`: the whole-image edit bound `{ maxPixels, maxSide? }` (type `PixelBounds`) for `'4.5'` or `'4.6'`.
 - `V2_LIMITS`: the documented limits (prompt lengths, image counts, file sizes, pixel bounds, video durations).
-- Option lists as read-only tuples: `RENDERING_SPEEDS`, `STYLE_PRESETS`, `V4_RESOLUTIONS`, `V45_QUALITIES`, `V46_SIZES`, `UPSCALE_FACTORS`, `MINIMAX_H3_RESOLUTIONS`, `SEEDANCE_25_RESOLUTIONS`, `ASPECT_RATIOS`, `V4_ASPECT_RATIOS`, `AUTO_STYLE_TYPES`, `SVG_QUALITIES` and more. They are `as const`, so `(typeof V46_SIZES)[number]` is a union of the literal values; test an arbitrary string with `isOneOf(V46_SIZES, value)`.
+- Option lists as read-only tuples: `RENDERING_SPEEDS`, `STYLE_PRESETS`, `V4_RESOLUTIONS`, `V45_QUALITIES`, `V46_SIZES`, `UPSCALE_FACTORS`, `MINIMAX_H3_RESOLUTIONS`, `SEEDANCE_25_RESOLUTIONS`, `SEEDANCE_2_RESOLUTIONS`, `KLING_4_RESOLUTIONS`, `UPSCALE_MODELS`, `VECTORIZE_MODES`, `NANO_BANANA_2_REFRAME_ASPECT_RATIOS`, `V2_STYLE_PRESETS`, `ASPECT_RATIOS`, `V4_ASPECT_RATIOS`, `AUTO_STYLE_TYPES`, `SVG_QUALITIES` and more. They are `as const`, so `(typeof V46_SIZES)[number]` is a union of the literal values; test an arbitrary string with `isOneOf(V46_SIZES, value)`.
 - `assertColorPalette(value)`: throws unless `value` is a valid v2 color palette (a preset name, `{ name }` or `{ members }`), and narrows it to `V2ColorPalette`.
 - `parseContextWindow(value, imageDims?, bounds?)`: parses a precise-edit context window (`'none'`, `'auto'` or `'y_min,x_min,y_max,x_max'`) into `{ yMin, xMin, yMax, xMax }`, or `null` for `'none'` / `'auto'`; throws on a malformed or out-of-rule region.
 - `V2_OPERATION_KEYS`: every `operation` key `validateV2Params` accepts (`V2OperationKey` is the union type).
@@ -619,6 +658,26 @@ response.data.forEach((img: ImageData) => console.log(img.url, img.resolution, i
 
 A blocked URL throws an error such as `Access to internal/private IP addresses is not allowed (host 127.0.0.1). Use a public HTTPS URL.`; the library also logs a `SECURITY: Blocked access to ...` warning line.
 
+## Migrating from 2.x
+
+3.0 changes one method, `edit()`, because Ideogram deprecated the v1 endpoint it called (`/v1/ideogram-v3/edit`, 2026-04-29). Everything else is additive.
+
+- **`edit()` posts to `/v2/image/inpaint/ideogram-3`.** It returns a `V2GenerationResponse` (`generation_id`, `seed`, `data`; there is no `created`), and accepts `dryRun`, `async`, `webhookUrl`, `enableCopyrightDetection`, `styleCodes` and `styleReferenceImages`. `extractImages` and `extractImageUrls` read the result as before.
+- **2.x uppercase values still work.** `'AUTO'`, `'TURBO'`, `'DESIGN'`, `'ART_DECO'` are sent lowercase, which v2 requires (it answers 400 to `'AUTO'`).
+- **Two 2.x inputs now throw before any request:** `colorPalette` (the inpaint endpoint does not read it: a nonsense palette prices the same as none) and `renderingSpeed: 'FLASH'` (v2 has `turbo`, `default`, `quality`).
+- **No more defaults sent.** 2.x sent `magic_prompt: AUTO`, `num_images: 1` and `rendering_speed: DEFAULT` explicitly; 3.0 sends only what you set and lets the API apply its defaults.
+- **CLI:** `edit` now writes to `inpaint-v3/` (was `edit-v3/`) and takes the v2 options (`--dry-run`, `--async`, `--wait`, `--webhook-url`, `--copyright-detection`, `--style-codes`, `--style-reference-images`). `--magic-prompt` and `--rendering-speed` no longer have CLI defaults.
+- **`V2_OPERATION_KEYS` has 43 entries** (was 16); code that switches over `V2OperationKey` exhaustively needs the new cases.
+
+```typescript
+// 2.x
+await api.edit({ prompt: 'Change the sky', image: './a.jpg', mask: './m.png', colorPalette: 'EMBER' });
+
+// 3.0: drop colorPalette (or steer the style another way); uppercase values still work
+const res = await api.edit({ prompt: 'Change the sky', image: './a.jpg', mask: './m.png', stylePreset: 'GOLDEN_HOUR' });
+console.log(res.generation_id, extractImageUrls(res));
+```
+
 ## Migrating from 1.x
 
 2.0 has breaking changes.
@@ -676,7 +735,7 @@ ideogram upscale --image ./photo.jpg --upscale-factor x2
 
 ## Changelog
 
-`CHANGELOG.md` lists the changes in each release; "Migrating from 1.x" above covers the 2.0 breaking changes.
+`CHANGELOG.md` lists the changes in each release; "Migrating from 2.x" and "Migrating from 1.x" above cover the 3.0 and 2.0 breaking changes.
 
 ## Links, contributing and license
 

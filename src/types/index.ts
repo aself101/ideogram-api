@@ -91,19 +91,51 @@ export interface GenerateParams extends BaseGenerationParams {
 }
 
 /**
- * Parameters for edit operation.
+ * Parameters for edit(), which since 3.0 calls POST /v2/image/inpaint/ideogram-3
+ * (multipart). The v1 /v1/ideogram-v3/edit endpoint it called before was
+ * deprecated by Ideogram on 2026-04-29.
+ *
+ * The 2.x uppercase values (magicPrompt 'AUTO', renderingSpeed 'DEFAULT',
+ * styleType 'GENERAL', stylePreset 'BAUHAUS') are still accepted and sent
+ * lowercase, which the v2 endpoint requires. Two 2.x inputs have no v2
+ * equivalent and throw: colorPalette (the endpoint ignores it) and
+ * renderingSpeed 'FLASH'.
  */
-export interface EditParams extends BaseGenerationParams {
+export interface EditParams extends V2RequestOptions {
   /** Editing prompt (required, max 10,000 chars) */
   prompt: string;
-  /** Input image path or Buffer (required) */
-  image: string | Buffer;
-  /** Mask image path or Buffer (required) */
-  mask: string | Buffer;
-  /** Magic prompt option (AUTO, ON, OFF) */
-  magicPrompt?: MagicPromptOption;
-  /** Style type (AUTO, GENERAL, REALISTIC, DESIGN, FICTION) */
-  styleType?: StyleType;
+  /** Input image path or Buffer (required, max 25MB; JPEG, PNG or WEBP) */
+  image: ImageInput;
+  /** Mask, same size as the image: black marks the region to repaint (required) */
+  mask: ImageInput;
+  /** Magic prompt: 'auto', 'on', 'off' (2.x uppercase accepted) */
+  magicPrompt?: MagicPromptOption | MagicPromptMode;
+  /** Number of images (1-8) */
+  numImages?: number;
+  /** Random seed (0..2147483647) */
+  seed?: number;
+  /** 'turbo', 'default' (API default), 'quality' (2.x uppercase accepted; 'FLASH' throws) */
+  renderingSpeed?: RenderingSpeed | RenderingSpeedV4;
+  /** Style type (2.x uppercase accepted); v2 adds 'custom' and 'stylized'. API default 'general'. */
+  styleType?: StyleType | StyleTypeV2;
+  /** Style preset name (see V2_STYLE_PRESETS; 2.x uppercase accepted) */
+  stylePreset?: string;
+  /** 8-character hexadecimal style codes */
+  styleCodes?: string[];
+  /** Style reference images (max 10, 25MB each) */
+  styleReferenceImages?: ImageInput[];
+  /** Run copyright detection; flagged images return with is_image_safe: false */
+  enableCopyrightDetection?: boolean;
+  /** Return a generation_id at once; poll with getGeneration / waitForGeneration */
+  async?: boolean;
+  /** HTTPS URL Ideogram POSTs the finished result to */
+  webhookUrl?: string;
+  /**
+   * No longer accepted: the v2 inpaint endpoint does not take a color palette
+   * (a nonsense palette prices the same as none, dry run 2026-12-15). Passing one throws.
+   * @deprecated
+   */
+  colorPalette?: ColorPalette | string;
 }
 
 /**
@@ -695,8 +727,8 @@ export type MinimaxH3PromptExpansionMode = OpenString<'disabled' | 'fast' | 'bal
 /** Seedance 2.5 aspect ratios; 'auto' lets the model choose from the prompt. */
 export type Seedance25AspectRatio = OpenString<'auto' | '21x9' | '16x9' | '4x3' | '1x1' | '3x4' | '9x16'>;
 
-/** Seedance 2.5 resolution tiers (lowercase). */
-export type Seedance25Resolution = OpenString<'480p' | '720p' | '1080p'>;
+/** Seedance 2.5 resolution tiers (lowercase; '4k' added by Ideogram after 2026-11-22). */
+export type Seedance25Resolution = OpenString<'480p' | '720p' | '1080p' | '4k'>;
 
 /** Fields every video endpoint accepts. */
 export interface VideoBaseParams extends V2RequestOptions {
@@ -779,6 +811,353 @@ export interface Seedance25ReferenceToVideoParams extends VideoBaseParams {
   resolution?: Seedance25Resolution;
   /** Default false. */
   generateAudio?: boolean;
+}
+
+// ==================== Added 2026-12-15 (3.0) ====================
+// Fields from the v2 OpenAPI document of 2026-12-15. Where a rule came from a
+// live dry run instead, the comment says so.
+
+/** Style types on the v2 Ideogram 3.0 endpoints (lowercase; adds custom and stylized). */
+export type StyleTypeV2 = OpenString<'auto' | 'general' | 'realistic' | 'design' | 'custom' | 'fiction' | 'stylized'>;
+
+/** Fields shared by the remix endpoints. */
+interface RemixBaseParams extends V2CommonParams, V2DeliveryParams {
+  /** How closely the result follows the source (1-100). Omit to let the server choose from the prompt. */
+  imageWeight?: number;
+}
+
+/**
+ * POST /v2/image/remix/ideogram-4-6 or /ideogram-4-5 (multipart). Pass the
+ * source as `image` or as `imageAssetIdentifier`, never both.
+ */
+export interface RemixV45Params extends RemixBaseParams {
+  /** The image to transform. Saved to your account as the remix's source. */
+  image?: ImageInput;
+  /** An existing Ideogram asset as the source, in place of `image`. */
+  imageAssetIdentifier?: AssetIdentifier;
+  /** Up to 4 images brought into the result (a product, a logo, a style). Not with referenceImageAssetIdentifiers. */
+  referenceImages?: ImageInput[];
+  /** Up to 4 existing assets as references. Not with referenceImages. */
+  referenceImageAssetIdentifiers?: AssetIdentifier[];
+  /**
+   * 4.6: 'source' (default, 2K), 'source_4k', or an exact 'WIDTHxHEIGHT' (multiples of 32, >= 256px,
+   * <= 4096x4096 pixels, <= 6:1). 4.5: 'source' or a supported 4.5 size. A size whose aspect ratio
+   * differs from the source cannot be combined with imageWeight.
+   */
+  size?: string;
+  /** Default 'high'. */
+  quality?: OpenString<'low' | 'medium' | 'high'>;
+}
+
+/** POST /v2/image/remix/ideogram-4-6 (multipart). Same fields as 4.5; 4.6 adds 'source_4k' and free exact sizes. */
+export type RemixV46Params = RemixV45Params;
+
+/** POST /v2/image/remix/ideogram-4 (multipart). */
+export interface RemixV4Params extends RemixBaseParams {
+  /** The image to transform (max 50MB). */
+  image: ImageInput;
+  /** One of the 38 Ideogram 4.0 resolutions. Omit to keep the source's shape. */
+  resolution?: string;
+  renderingSpeed?: RenderingSpeedV4;
+}
+
+/** POST /v2/image/remix/auto (multipart): Ideogram picks the model. */
+export interface RemixAutoParams extends RemixBaseParams {
+  /** The image to remix (max 50MB). Used for this request only; not saved. */
+  image: ImageInput;
+  negativePrompt?: string;
+  /** 'WIDTHxHEIGHT'; served at the closest supported size. Not with aspectRatio. */
+  resolution?: string;
+  /** 'auto' (default) or a ratio such as '16x9'. */
+  aspectRatio?: string;
+  /** '1k' or '2k'. Palettes, style codes, presets and non-auto style types work at 1k only. */
+  resolutionTier?: OpenString<'1k' | '2k'>;
+  magicPrompt?: MagicPromptMode;
+  /** Lowercase style preset (see V2_STYLE_PRESETS). */
+  stylePreset?: string;
+  colorPalette?: V2ColorPalette;
+  /** 8-character hexadecimal style codes. */
+  styleCodes?: string[];
+  styleType?: AutoStyleType;
+}
+
+/** POST /v2/image/describe/ideogram-4 (multipart). Synchronous; there is no dry run (see describeV4). */
+export interface DescribeV4Params {
+  /** The image to describe (max 10MB). */
+  image: ImageInput;
+  /** Include bounding boxes for subjects and text (API default true). */
+  includeBbox?: boolean;
+  /** Include a free-form style description (API default false). */
+  includeStyleDescriptions?: boolean;
+  /** Include free-form tags (API default false). */
+  includeTags?: boolean;
+  /** Per-request timeout in ms (default 300000). */
+  timeoutMs?: number;
+}
+
+/** A structured Ideogram 4.0 prompt (V4JsonPrompt). Only the documented top-level fields are typed. */
+export interface V4JsonPrompt {
+  high_level_description: string;
+  compositional_deconstruction: Record<string, unknown>;
+  style_description?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+/** Response from POST /v2/image/describe/ideogram-4. */
+export interface DescribeV4Response {
+  description_id: string;
+  created: string;
+  json_prompt: V4JsonPrompt;
+}
+
+/** POST /v2/image/remove-background/ideogram-1 (multipart). Returns a transparent PNG. */
+export interface RemoveBackgroundParams extends V2RequestOptions {
+  /** The source image (max 25MB). */
+  image: ImageInput;
+  /** Keep the result out of the public gallery. Omitted: your plan's setting, else public. */
+  private?: boolean;
+  /** Return a generation_id at once instead of waiting. */
+  async?: boolean;
+}
+
+/** POST /v2/image/remove-object/ideogram-1 (multipart). Always asynchronous. */
+export interface RemoveObjectParams extends V2RequestOptions {
+  /** The source image (max 50MB). */
+  image: ImageInput;
+  /** Same size as image; WHITE (>= 128) marks what to remove (the opposite of edit()'s mask). */
+  mask: ImageInput;
+  seed?: number;
+}
+
+/** POST /v2/image/replace-background/ideogram-4-5 (multipart). Always asynchronous. */
+export interface ReplaceBackgroundV45Params extends V2RequestOptions {
+  /** The source image (max 50MB); its people are kept. */
+  image: ImageInput;
+  /** A photo of the setting to match; its people are not copied. */
+  backgroundReference: ImageInput;
+  /** 1-4. */
+  numImages?: number;
+  /** Omitted: private. */
+  private?: boolean;
+  webhookUrl?: string;
+}
+
+/** POST /v2/image/replace-background/gpt-image-2 (multipart). Always asynchronous. */
+export interface ReplaceBackgroundGptImage2Params extends V2RequestOptions {
+  /**
+   * The source image (max 50MB). The API requires sides that are multiples of 16, a long edge
+   * <= 3840, a ratio <= 3:1 and 655,360 to 8,294,400 pixels (400 message, dry run 2026-12-15).
+   */
+  image: ImageInput;
+  /** The new background (max 4,000 characters). */
+  prompt: string;
+  quality?: OpenString<'low' | 'medium' | 'high'>;
+  numImages?: number;
+  private?: boolean;
+  webhookUrl?: string;
+}
+
+/** Nano Banana 2 reframe ratios, written 'W:H' (unlike the other v2 'WxH' ratios). */
+export type NanoBanana2AspectRatio = OpenString<
+  '1:1' | '3:2' | '2:3' | '4:3' | '3:4' | '5:4' | '4:5' | '16:9' | '9:16' | '21:9' | '4:1' | '1:4' | '8:1' | '1:8'
+>;
+
+/** POST /v2/image/reframe/nano-banana-2 (multipart). Always asynchronous. */
+export interface ReframeNanoBanana2Params extends V2RequestOptions {
+  /** The image to expand (max 50MB). */
+  image: ImageInput;
+  /** Required, 'W:H' (e.g. '16:9'). */
+  aspectRatio: NanoBanana2AspectRatio;
+  /** 1-4. */
+  numImages?: number;
+}
+
+/** Acknowledgement from Nano Banana 2 reframe: the id plus the seed and output size it resolved to. */
+export interface ReframeNanoBanana2Response extends V2Acknowledgement {
+  seed: number;
+  width: number;
+  height: number;
+}
+
+/** Fields every model upscaler accepts. */
+interface UpscaleModelBaseParams extends V2RequestOptions {
+  /** The source image (max 50MB). Used for this request only. */
+  image: ImageInput;
+  async?: boolean;
+  webhookUrl?: string;
+}
+
+/** POST /v2/image/upscale/nano-banana-pro: regenerate at a higher tier. */
+export interface UpscaleNanoBananaProParams extends UpscaleModelBaseParams {
+  /** Optional guidance (max 2,000 characters). */
+  prompt?: string;
+  /** '1K', '2K' (default) or '4K'; rejected when the source is already at or above it. */
+  resolutionTier?: OpenString<'1K' | '2K' | '4K'>;
+}
+
+/** Topaz face recovery: when faceEnhancement is true the docs require both numbers. */
+interface TopazFaceParams {
+  faceEnhancement?: boolean;
+  /** 0-1. */
+  faceEnhancementStrength?: number;
+  /** 0 (faithful) to 1 (creative). */
+  faceEnhancementCreativity?: number;
+  /** Where enhancements apply. Omit to let the model choose. */
+  subjectDetection?: OpenString<'all' | 'foreground' | 'background'>;
+  /** 0-1. Omit to let the model choose. */
+  sharpen?: number;
+  /** 0-1. Omit to let the model choose. */
+  denoise?: number;
+}
+
+/** POST /v2/image/upscale/topaz-bloom-2: creative upscale. */
+export interface UpscaleTopazBloom2Params extends UpscaleModelBaseParams {
+  upscaleFactor?: UpscaleFactor;
+  /** Optional guidance (max 1,024 characters). */
+  prompt?: string;
+  /** 1 (faithful) to 9 (creative); default 3. */
+  creativity?: number;
+  /** Keep the source colors (default true). */
+  colorPreservation?: boolean;
+  seed?: number;
+}
+
+/** POST /v2/image/upscale/topaz-redefine: creative upscale with prompt or autoprompt. */
+export interface UpscaleTopazRedefineParams extends UpscaleModelBaseParams, TopazFaceParams {
+  upscaleFactor?: UpscaleFactor;
+  /** Optional guidance (max 1,024 characters); ignored with autoprompt. */
+  prompt?: string;
+  /** 1-9; default 3. */
+  creativity?: number;
+  /** The model describes the image itself. */
+  autoprompt?: boolean;
+  /** 1-5; default 1. */
+  texture?: number;
+  /** Apply a detail adjustment after rendering. */
+  detail?: boolean;
+  /** 0-10. */
+  detailStrength?: number;
+  seed?: number;
+}
+
+/** POST /v2/image/upscale/topaz-standard-2 and /topaz-text-refine. */
+export interface UpscaleTopazStandard2Params extends UpscaleModelBaseParams, TopazFaceParams {
+  upscaleFactor?: UpscaleFactor;
+  /** Overall intensity, 0.01-1. */
+  strength?: number;
+  /** Compression artifact removal, 0-1. */
+  fixCompression?: number;
+}
+
+/** POST /v2/image/upscale/topaz-text-refine. Same fields as Standard V2. */
+export type UpscaleTopazTextRefineParams = UpscaleTopazStandard2Params;
+
+/** POST /v2/image/upscale/topaz-wonder-3-5. */
+export interface UpscaleTopazWonder35Params extends UpscaleModelBaseParams {
+  upscaleFactor?: UpscaleFactor;
+  /** Default 'high'. */
+  enhancementStrength?: OpenString<'low' | 'medium' | 'high'>;
+  seed?: number;
+}
+
+/** POST /v2/image/upscale/topaz-wonder-4: one-pass restore; x2 or x4 only, output <= 100 megapixels. */
+export interface UpscaleTopazWonder4Params extends UpscaleModelBaseParams {
+  upscaleFactor?: OpenString<'x2' | 'x4'>;
+}
+
+/** POST /v2/svg/vectorize/ideogram-vector-1 (multipart). Always asynchronous. */
+export interface VectorizeParams extends V2RequestOptions {
+  /** The image to convert (max 50MB). Exactly one of image and imageAssetIdentifier. */
+  image?: ImageInput;
+  imageAssetIdentifier?: AssetIdentifier;
+  /** 'simple', 'detailed' or 'auto' (default). */
+  mode?: OpenString<'simple' | 'detailed' | 'auto'>;
+  /** 1-16, fractions allowed; default 14. */
+  shapeDensity?: number;
+  /** 1-8, fractions allowed; default 7. */
+  colorVariety?: number;
+  /** When false, every shape is one flat color. Default true. */
+  useGradient?: boolean;
+  private?: boolean;
+  targetCollectionId?: string;
+  webhookUrl?: string;
+}
+
+/** POST /v2/svg/generate/gpt-image-2-6-flare or -sunburst (JSON). Text prompts only. Always asynchronous. */
+export interface GenerateSvgGptParams extends V2RequestOptions {
+  /** Max 9,500 characters. */
+  prompt: string;
+  /** 'auto' (default) or 'W:H' with a colon (e.g. '16:9'); long:short at most 3:1. '16x9' is rejected. */
+  aspectRatio?: string;
+  quality?: OpenString<'auto' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'>;
+  thinkingLevel?: OpenString<'low' | 'medium' | 'high'>;
+  numImages?: number;
+  seed?: number;
+  private?: boolean;
+  targetCollectionId?: string;
+  webhookUrl?: string;
+}
+
+/** POST /v2/video/generate/kling-4 (multipart). Prompt max 11,000 chars. */
+export interface Kling4Params extends VideoBaseParams {
+  /** Up to 10 images in timeline order: the first opens the video, the last of two or more closes it. */
+  frames?: ImageInput[];
+  /** Up to 10 references, addressed in the prompt as [Image1], [Image2], ... */
+  referenceImages?: ImageInput[];
+  /** Default: nearest the first frame's shape, else '16x9'. */
+  aspectRatio?: OpenString<'16x9' | '9x16' | '1x1' | '21x9'>;
+  /** Default '1080p'. */
+  resolution?: OpenString<'720p' | '1080p'>;
+}
+
+/** Fields shared by Kling v3 Standard text and image to video. Prompt max 2,000 chars; duration 3-15 (default 5). */
+interface Kling3BaseParams extends VideoBaseParams {
+  negativePrompt?: string;
+  /** Documented to roughly double the cost. Default false. */
+  generateAudio?: boolean;
+  /** 'customize' (default) follows the prompt; 'intelligent' lets the model plan shots. */
+  shotType?: OpenString<'customize' | 'intelligent'>;
+  /** Prompt adherence 0-1 (default 0.5). Sent as a number (dry run 2026-12-15: a string is rejected). */
+  cfgScale?: number;
+}
+
+/** POST /v2/video/generate/kling-3-standard-text-to-video (JSON). */
+export interface Kling3TextToVideoParams extends Kling3BaseParams {
+  /** Default '16x9'. */
+  aspectRatio?: OpenString<'16x9' | '9x16' | '1x1'>;
+}
+
+/** POST /v2/video/generate/kling-3-standard-image-to-video (multipart). */
+export interface Kling3ImageToVideoParams extends Kling3BaseParams {
+  /** First frame (max 50MB). */
+  image: ImageInput;
+  /** Optional last frame. */
+  endImage?: ImageInput;
+}
+
+/** Seedance 2.0 resolution tiers (no 1080p). */
+export type Seedance2Resolution = OpenString<'480p' | '720p'>;
+
+/** POST /v2/video/generate/seedance-2-text-to-video (JSON). Prompt max 2,000; duration 4-15 (omit: the model picks). */
+export interface Seedance2TextToVideoParams extends VideoBaseParams {
+  aspectRatio?: Seedance25AspectRatio;
+  /** Default '720p'. */
+  resolution?: Seedance2Resolution;
+  generateAudio?: boolean;
+}
+
+/** POST /v2/video/generate/seedance-2-image-to-video (multipart). Unlike 2.5, takes an aspect ratio. */
+export interface Seedance2ImageToVideoParams extends Seedance2TextToVideoParams {
+  image: ImageInput;
+  endImage?: ImageInput;
+}
+
+/** POST /v2/video/generate/seedance-2-reference-to-video (multipart). Address references as "@Image1". */
+export interface Seedance2ReferenceToVideoParams extends Seedance2TextToVideoParams {
+  /** At least one is required. */
+  referenceImages?: ImageInput[];
+  /** MP3 or WAV (15MB and 2-15s each, 15s in total). Require a reference image. */
+  referenceAudios?: AudioInput[];
 }
 
 /**
