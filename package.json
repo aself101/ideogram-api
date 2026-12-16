@@ -1,6 +1,6 @@
 {
   "name": "ideogram-api",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Node.js library and CLI for the Ideogram API: image generation, editing, remix and upscaling (Ideogram 3.0, 4.x, auto, Topaz, Nano Banana), background and object tools, SVG and vectorizing, and video (Kling, MiniMax H3, Seedance)",
   "type": "module",
   "main": "dist/api.js",
