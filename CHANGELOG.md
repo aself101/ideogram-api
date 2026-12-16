@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-15
+
 Major release. `edit()` moves off Ideogram's deprecated v1 edit endpoint to v2 inpaint, which breaks 2.x callers in the ways listed under **Changed** (the README's "Migrating from 2.x" has the before-and-after code). 26 v2 endpoints are added, each with a method and a CLI command, so with inpaint the package calls 27 more v2 endpoints.
 
 Verification: fields were checked against Ideogram's OpenAPI document of 2026-12-15, and every new endpoint was dry-run live that day except `describe/ideogram-4` (it ignores `dry_run`). A paid battery ran the 26 new commands and `edit` once each: all 27 exited 0, and the $3.10 billed matched the dry-run quotes call for call.
